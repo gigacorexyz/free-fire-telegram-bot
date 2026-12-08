@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bot Admin Dashboard</title><link rel="stylesheet" href="/static/style.css"></head>
+<body><header><div><div class="eyebrow">FREE FIRE · TELEGRAM BOT</div><h1>Admin dashboard</h1></div>
+<form method="post" action="/dashboard/logout"><button class="secondary">Log out</button></form></header>
+<main>
+<div class="notice"><b>MOCK MODE ACTIVE</b> — requests are simulated. This dashboard does not deliver likes to Free Fire.</div>
+<section class="stats">
+<div class="card"><span>Total users</span><strong>{{ total_users }}</strong></div>
+<div class="card"><span>Demo requests</span><strong>{{ total_requests }}</strong></div>
+<div class="card"><span>Requests today</span><strong>{{ today_requests }}</strong></div>
+<div class="card"><span>Banned users</span><strong>{{ banned_users }}</strong></div>
+</section>
+<section class="card"><h2>Recent requests</h2><div class="table-wrap"><table><thead><tr><th>Time (UTC)</th><th>User</th><th>Region</th><th>UID</th><th>Status</th></tr></thead><tbody>
+{% for r in recent %}<tr><td>{{ r.created_at.strftime('%Y-%m-%d %H:%M') if r.created_at else '—' }}</td><td>{{ r.username or r.user_id }} <small>{{ r.user_id }}</small></td><td>{{ r.region }}</td><td>{{ r.game_uid }}</td><td><span class="pill">{{ r.status }}</span></td></tr>{% else %}<tr><td colspan="5">No requests yet.</td></tr>{% endfor %}
+</tbody></table></div></section>
+<section class="card"><h2>User management</h2><p class="muted">Global default daily limit: {{ global_limit }}. Set a custom limit or restore the default.</p>
+<div class="table-wrap"><table><thead><tr><th>User</th><th>Joined</th><th>Status</th><th>Daily limit</th><th>Actions</th></tr></thead><tbody>
+{% for u in users %}<tr><td>{{ u.first_name or 'Telegram user' }}<small>{{ u.username or 'no username' }} · {{ u.id }}</small></td><td>{{ u.created_at.strftime('%Y-%m-%d') if u.created_at else '—' }}</td><td>{{ 'Banned' if u.is_banned else 'Active' }}</td>
+<td><form class="inline" method="post" action="/dashboard/user/{{u.id}}/limit"><input class="small-input" name="daily_limit" value="{{ u.daily_limit if u.daily_limit is not none else 'default' }}" aria-label="Daily limit"><button class="small-btn">Save</button></form></td>
+<td>{% if u.is_banned %}<form method="post" action="/dashboard/user/{{u.id}}/unban"><button class="small-btn">Unban</button></form>{% else %}<form method="post" action="/dashboard/user/{{u.id}}/ban"><button class="small-btn danger">Ban</button></form>{% endif %}</td></tr>{% else %}<tr><td colspan="5">No users yet.</td></tr>{% endfor %}
+</tbody></table></div></section>
+</main><footer>Secure this dashboard with a strong password and keep your credentials private.</footer></body></html>
