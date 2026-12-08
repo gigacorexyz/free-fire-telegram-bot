@@ -102,6 +102,25 @@ class Referral(db.Model):
     created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
+class RewardWallet(db.Model):
+    user_id = db.Column(db.BigInteger, db.ForeignKey("user.id"), primary_key=True)
+    coins = db.Column(db.Integer, nullable=False, default=0)
+    xp = db.Column(db.Integer, nullable=False, default=0)
+    current_streak = db.Column(db.Integer, nullable=False, default=0)
+    last_checkin = db.Column(db.Date)
+
+
+class RewardClaim(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.BigInteger, db.ForeignKey("user.id"), nullable=False, index=True)
+    reward_key = db.Column(db.String(48), nullable=False)
+    reward_date = db.Column(db.Date, nullable=False)
+    coins = db.Column(db.Integer, nullable=False, default=0)
+    xp = db.Column(db.Integer, nullable=False, default=0)
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    __table_args__ = (db.UniqueConstraint("user_id", "reward_key", "reward_date", name="uq_reward_user_key_date"),)
+
+
 class BroadcastJob(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     admin_id = db.Column(db.BigInteger, nullable=False)
@@ -592,6 +611,137 @@ def api_referrals():
             username = None
         link = f"https://t.me/{username}?start=ref_{user.id}" if username else None
         return jsonify({"count": Referral.query.filter_by(referrer_user_id=user.id).count(), "link": link})
+
+
+def reward_wallet_for(user_id):
+    wallet = db.session.get(RewardWallet, user_id)
+    if wallet is None:
+        wallet = RewardWallet(user_id=user_id)
+        db.session.add(wallet)
+        db.session.flush()
+    return wallet
+
+
+def reward_level(xp):
+    return (max(0, int(xp)) // 100) + 1
+
+
+def daily_mission_state(user, today):
+    request_count = LikeRequest.query.filter(
+        LikeRequest.user_id == user.id,
+        func.date(LikeRequest.created_at) == today
+    ).count()
+    referral_count = Referral.query.filter(
+        Referral.referrer_user_id == user.id,
+        func.date(Referral.created_at) == today
+    ).count()
+    definitions = [
+        {"key": "daily_request", "title": "Arena Activity", "description": "Complete one demo request today.", "progress": min(request_count, 1), "target": 1, "coins": 20, "xp": 15},
+        {"key": "daily_invite", "title": "Bring a Friend", "description": "Refer one new Telegram user today.", "progress": min(referral_count, 1), "target": 1, "coins": 40, "xp": 25},
+    ]
+    for item in definitions:
+        item["completed"] = item["progress"] >= item["target"]
+        item["claimed"] = RewardClaim.query.filter_by(
+            user_id=user.id, reward_key=item["key"], reward_date=today
+        ).first() is not None
+        item["can_claim"] = item["completed"] and not item["claimed"]
+    return definitions
+
+
+@app.route("/api/rewards", methods=["GET"])
+def api_rewards():
+    with app.app_context():
+        user = miniapp_user()
+        if not user:
+            return jsonify({"error": "Telegram authentication failed."}), 401
+        if user.is_banned:
+            return jsonify({"error": "Your account is disabled."}), 403
+        if not check_membership(user.id):
+            return jsonify({"error": "Join the required Telegram channel(s) first."}), 403
+        today = utc_today()
+        wallet = reward_wallet_for(user.id)
+        db.session.commit()
+        total_requests = LikeRequest.query.filter_by(user_id=user.id).count()
+        referrals = Referral.query.filter_by(referrer_user_id=user.id).count()
+        claims = RewardClaim.query.filter_by(user_id=user.id).count()
+        streak_badge = wallet.current_streak >= 7
+        achievements = [
+            {"key": "first_request", "title": "First Drop", "description": "Complete your first demo request.", "unlocked": total_requests >= 1},
+            {"key": "five_requests", "title": "Arena Regular", "description": "Complete five demo requests.", "unlocked": total_requests >= 5},
+            {"key": "five_referrals", "title": "Squad Builder", "description": "Refer five new players.", "unlocked": referrals >= 5},
+            {"key": "week_streak", "title": "Seven-Day Streak", "description": "Reach a seven-day check-in streak.", "unlocked": streak_badge},
+        ]
+        return jsonify({
+            "wallet": {"coins": wallet.coins, "xp": wallet.xp, "level": reward_level(wallet.xp), "current_streak": wallet.current_streak, "last_checkin": wallet.last_checkin.isoformat() if wallet.last_checkin else None, "claims": claims},
+            "checkin": {"available": wallet.last_checkin != today, "base_coins": 25, "base_xp": 10},
+            "missions": daily_mission_state(user, today),
+            "achievements": achievements,
+            "demo_only": True
+        })
+
+
+@app.route("/api/rewards/checkin", methods=["POST"])
+def api_rewards_checkin():
+    with app.app_context():
+        user = miniapp_user()
+        if not user:
+            return jsonify({"error": "Telegram authentication failed."}), 401
+        if user.is_banned:
+            return jsonify({"error": "Your account is disabled."}), 403
+        if not check_membership(user.id):
+            return jsonify({"error": "Join the required Telegram channel(s) first."}), 403
+        today = utc_today()
+        wallet = reward_wallet_for(user.id)
+        if RewardClaim.query.filter_by(user_id=user.id, reward_key="daily_checkin", reward_date=today).first():
+            return jsonify({"error": "Today's check-in has already been claimed."}), 409
+        yesterday = today - timedelta(days=1)
+        streak = wallet.current_streak + 1 if wallet.last_checkin == yesterday else 1
+        coins = 25 + min(streak - 1, 6) * 5
+        xp = 10
+        wallet.coins += coins
+        wallet.xp += xp
+        wallet.current_streak = streak
+        wallet.last_checkin = today
+        db.session.add(RewardClaim(user_id=user.id, reward_key="daily_checkin", reward_date=today, coins=coins, xp=xp))
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            return jsonify({"error": "Today's check-in has already been claimed."}), 409
+        return jsonify({"success": True, "coins": coins, "xp": xp, "streak": streak, "wallet": {"coins": wallet.coins, "xp": wallet.xp, "level": reward_level(wallet.xp)}})
+
+
+@app.route("/api/rewards/claim", methods=["POST"])
+def api_rewards_claim():
+    with app.app_context():
+        user = miniapp_user()
+        if not user:
+            return jsonify({"error": "Telegram authentication failed."}), 401
+        if user.is_banned:
+            return jsonify({"error": "Your account is disabled."}), 403
+        if not check_membership(user.id):
+            return jsonify({"error": "Join the required Telegram channel(s) first."}), 403
+        body = request.get_json(silent=True) or {}
+        key = str(body.get("mission_key", "")).strip()
+        today = utc_today()
+        definitions = {item["key"]: item for item in daily_mission_state(user, today)}
+        mission = definitions.get(key)
+        if not mission:
+            return jsonify({"error": "Unknown mission."}), 400
+        if not mission["completed"]:
+            return jsonify({"error": "Complete the mission before claiming its reward."}), 409
+        if mission["claimed"]:
+            return jsonify({"error": "This mission reward has already been claimed today."}), 409
+        wallet = reward_wallet_for(user.id)
+        wallet.coins += mission["coins"]
+        wallet.xp += mission["xp"]
+        db.session.add(RewardClaim(user_id=user.id, reward_key=key, reward_date=today, coins=mission["coins"], xp=mission["xp"]))
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            return jsonify({"error": "This mission reward has already been claimed today."}), 409
+        return jsonify({"success": True, "coins": mission["coins"], "xp": mission["xp"], "wallet": {"coins": wallet.coins, "xp": wallet.xp, "level": reward_level(wallet.xp)}})
 
 
 @app.route("/api/leaderboard", methods=["GET"])
