@@ -48,6 +48,21 @@
     $("profile-limit").textContent = user.daily_limit;
     $("profile-used").textContent = user.used_today;
     $("profile-remaining").textContent = user.remaining_today;
+    const maintenanceBanner = $("maintenance-banner");
+    maintenanceBanner.classList.toggle("hidden", !user.maintenance);
+    if (user.maintenance) {
+      $("submit-btn").disabled = true;
+      $("submit-btn").querySelector("span").textContent = "TEMPORARILY UNAVAILABLE";
+      $("region").disabled = true;
+      $("uid").disabled = true;
+      document.querySelectorAll('.nav-item[data-view="history"], .nav-item[data-view="leaderboard"]').forEach(item => item.disabled = true);
+    } else {
+      $("submit-btn").disabled = false;
+      $("submit-btn").querySelector("span").textContent = "SUBMIT DEMO REQUEST";
+      $("region").disabled = false;
+      $("uid").disabled = false;
+      document.querySelectorAll('.nav-item[data-view="history"], .nav-item[data-view="leaderboard"]').forEach(item => item.disabled = false);
+    }
   }
 
   function renderHistory(items) {
