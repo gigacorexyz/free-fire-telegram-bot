@@ -2,6 +2,8 @@ import os
 import logging
 import hmac
 import hashlib
+import json
+from urllib.parse import parse_qsl
 from datetime import datetime, timezone
 from functools import wraps
 
@@ -197,14 +199,20 @@ def start_cmd(message):
                 reply_markup=make_join_markup(),
             )
             return
-        bot.reply_to(
-            message,
-            f"Welcome, {message.from_user.first_name or 'player'}! 👋\n"
-            "Use `/like REGION UID` to run a demo request.\n"
-            "Daily limit: one request.\n\n"
-            "⚠️ MOCK MODE: no real likes are delivered.",
-            parse_mode="Markdown",
+        welcome = (
+            f"Welcome, {message.from_user.first_name or 'player'}! 👋\\n"
+            "Open the Mini App to submit a player UID, view your daily quota and request history.\\n\\n"
+            "⚠️ MOCK MODE: requests are simulated; no real likes are delivered."
         )
+        if APP_URL.startswith("https://"):
+            markup = types.InlineKeyboardMarkup()
+            markup.add(types.InlineKeyboardButton(
+                "🔥 Open Free Fire Mini App",
+                web_app=types.WebAppInfo(url=f"{APP_URL}/app"),
+            ))
+            bot.send_message(message.chat.id, welcome, reply_markup=markup)
+        else:
+            bot.send_message(message.chat.id, welcome + "\\nSet APP_URL to an HTTPS Render URL to enable the Mini App.")
 
 
 @bot.callback_query_handler(func=lambda call: call.data == "check_join")
@@ -347,6 +355,156 @@ def setlimit_cmd(message):
         db.session.commit()
         bot.reply_to(message, "Limit updated.")
 
+
+
+
+def validate_telegram_init_data(init_data):
+    """Validate Telegram Mini App initData using Telegram's documented HMAC scheme."""
+    if not init_data or len(init_data) > 8192:
+        return None
+    try:
+        pairs = parse_qsl(init_data, keep_blank_values=True, strict_parsing=True)
+        data = dict(pairs)
+        received_hash = data.pop("hash", "")
+        if not received_hash or len(received_hash) != 64:
+            return None
+        check_string = "\\n".join(f"{key}={value}" for key, value in sorted(data.items()))
+        secret_key = hmac.new(b"WebAppData", BOT_TOKEN.encode("utf-8"), hashlib.sha256).digest()
+        calculated = hmac.new(secret_key, check_string.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(calculated, received_hash):
+            return None
+        auth_date = int(data.get("auth_date", "0"))
+        now = int(datetime.now(timezone.utc).timestamp())
+        if auth_date > now + 60 or now - auth_date > 86400:
+            return None
+        user_data = json.loads(data.get("user", "{}"))
+        user_id = int(user_data.get("id", 0))
+        if user_id <= 0:
+            return None
+        return user_data
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return None
+
+
+def miniapp_user():
+    telegram_user = validate_telegram_init_data(request.headers.get("X-Telegram-Init-Data", ""))
+    if not telegram_user:
+        return None
+    user = db.session.get(User, int(telegram_user["id"]))
+    if user is None:
+        user = User(id=int(telegram_user["id"]))
+        db.session.add(user)
+    user.username = telegram_user.get("username")
+    user.first_name = telegram_user.get("first_name")
+    db.session.commit()
+    return user
+
+
+def miniapp_user_payload(user):
+    usage = Usage.query.filter_by(user_id=user.id, usage_date=utc_today()).first()
+    used = usage.count if usage else 0
+    limit = effective_limit(user)
+    return {
+        "id": user.id,
+        "username": user.username,
+        "first_name": user.first_name,
+        "is_admin": is_admin(user.id),
+        "daily_limit": limit,
+        "used_today": used,
+        "remaining_today": max(0, limit - used),
+        "membership_required": bool(REQUIRED_CHANNELS),
+    }
+
+
+@app.route("/app")
+def mini_app():
+    return render_template("miniapp.html", app_title="Free Fire Arena")
+
+
+@app.route("/api/me", methods=["GET"])
+def api_me():
+    with app.app_context():
+        user = miniapp_user()
+        if not user:
+            return jsonify({"error": "Telegram authentication failed. Open this app inside Telegram."}), 401
+        if user.is_banned:
+            return jsonify({"error": "Your account is disabled."}), 403
+        if not check_membership(user.id):
+            return jsonify({"error": "Join the required Telegram channel(s) before using the app.", "membership_required": True}), 403
+        recent = LikeRequest.query.filter_by(user_id=user.id).order_by(desc(LikeRequest.created_at)).limit(5).all()
+        payload = miniapp_user_payload(user)
+        payload["recent_requests"] = [{
+            "region": item.region,
+            "uid": item.game_uid,
+            "status": item.status,
+            "created_at": item.created_at.isoformat() if item.created_at else None,
+        } for item in recent]
+        return jsonify(payload)
+
+
+@app.route("/api/history", methods=["GET"])
+def api_history():
+    with app.app_context():
+        user = miniapp_user()
+        if not user:
+            return jsonify({"error": "Telegram authentication failed."}), 401
+        if user.is_banned:
+            return jsonify({"error": "Your account is disabled."}), 403
+        items = LikeRequest.query.filter_by(user_id=user.id).order_by(desc(LikeRequest.created_at)).limit(30).all()
+        return jsonify({"items": [{
+            "region": item.region,
+            "uid": item.game_uid,
+            "status": item.status,
+            "created_at": item.created_at.isoformat() if item.created_at else None,
+            "response_text": item.response_text,
+        } for item in items]})
+
+
+@app.route("/api/like", methods=["POST"])
+def api_like():
+    with app.app_context():
+        user = miniapp_user()
+        if not user:
+            return jsonify({"error": "Telegram authentication failed. Reopen the Mini App from your Telegram bot."}), 401
+        if user.is_banned:
+            return jsonify({"error": "Your account is disabled."}), 403
+        if not check_membership(user.id):
+            return jsonify({"error": "Join the required Telegram channel(s) first.", "membership_required": True}), 403
+        body = request.get_json(silent=True) or {}
+        region = str(body.get("region", "")).strip().upper()
+        uid = str(body.get("uid", "")).strip()
+        if not (2 <= len(region) <= 8 and region.isalpha()):
+            return jsonify({"error": "Choose a valid region."}), 400
+        if not (5 <= len(uid) <= 20 and uid.isdigit()):
+            return jsonify({"error": "Player UID must contain 5–20 digits."}), 400
+        if not reserve_daily_slot(user):
+            return jsonify({
+                "error": "Daily request limit reached. Please try again after 00:00 UTC.",
+                "remaining_today": remaining_today(user),
+                "daily_limit": effective_limit(user),
+            }), 429
+        result = mock_like_result(region, uid)
+        db.session.add(LikeRequest(
+            user_id=user.id,
+            username=user.username,
+            region=region,
+            game_uid=uid,
+            status="MOCK",
+            response_text=result["note"],
+        ))
+        db.session.commit()
+        return jsonify({
+            "status": "MOCK",
+            "demo_only": True,
+            "nickname": result["nickname"],
+            "region": region,
+            "uid": uid,
+            "before": result["before"],
+            "after": result["after"],
+            "given": result["given"],
+            "remaining_today": remaining_today(user),
+            "message": result["note"],
+        }), 200
 
 @app.route("/")
 def home():
