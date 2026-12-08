@@ -229,6 +229,12 @@ def send_help(chat_id):
 def start_cmd(message):
     with app.app_context():
         user = touch_user(message.from_user)
+        start_parts = (message.text or "").split(maxsplit=1)
+        if len(start_parts) == 2 and start_parts[1].startswith("ref_") and start_parts[1][4:].isdigit():
+            referrer_id = int(start_parts[1][4:])
+            if referrer_id != user.id and db.session.get(User, referrer_id) and not Referral.query.filter_by(referred_user_id=user.id).first():
+                db.session.add(Referral(referred_user_id=user.id, referrer_user_id=referrer_id))
+                db.session.commit()
         if user.is_banned:
             bot.reply_to(message, "Your access has been disabled. Contact an administrator.")
             return
@@ -289,6 +295,9 @@ def like_cmd(message):
             return
         if not check_membership(message.from_user.id):
             bot.reply_to(message, "Join the required channel(s) first.", reply_markup=make_join_markup())
+            return
+        if maintenance_enabled() and not is_admin(user.id):
+            bot.reply_to(message, "🛠 The service is temporarily under maintenance. Please try again later.")
             return
         parts = (message.text or "").split()
         if len(parts) != 3:
