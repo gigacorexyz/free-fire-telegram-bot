@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#101114">
+  <meta name="description" content="Free Fire Arena Telegram Mini App">
+  <title>{{ app_title }}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800;900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/miniapp.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script defer src="/static/miniapp.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Free Fire Arena home"><span class="brand-mark">F</span><span>FIRE<span class="brand-light">ARENA</span></span></a>
+      <div class="top-user"><span class="online-dot"></span><span id="top-name">PLAYER</span><div class="avatar" id="avatar">P</div></div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="hero-grid"></div><div class="hero-copy">
+          <div class="eyebrow"><span class="eyebrow-line"></span> COMMUNITY COMMAND CENTER</div>
+          <h1>READY.<br><span>SET. DROP.</span></h1>
+          <p>Your player hub. Track requests, manage your daily quota and stay in the game.</p>
+          <div class="hero-tag"><span class="pulse"></span> ARENA STATUS <b>ONLINE</b></div>
+        </div>
+        <div class="hero-art" aria-hidden="true"><div class="art-ring"></div><div class="art-slash"></div><div class="art-letter">F</div><div class="art-caption">BATTLE<br>READY</div></div>
+      </section>
+
+      <div class="demo-banner"><span class="demo-icon">!</span><div><b>DEMO ENVIRONMENT</b><small>Requests are simulated. No likes are sent to Free Fire.</small></div><span class="demo-pill">MOCK</span></div>
+
+      <section class="section-head"><div><div class="eyebrow">YOUR DAILY STATS</div><h2>PLAYER OVERVIEW</h2></div><span class="live-label">● LIVE</span></section>
+      <section class="stats-grid">
+        <article class="stat-card quota-card"><div class="stat-top"><span>REQUESTS LEFT</span><span class="stat-icon">◈</span></div><div class="stat-value" id="remaining">—</div><div class="stat-foot"><span id="quota-caption">Loading quota</span><div class="quota-track"><i id="quota-bar"></i></div></div></article>
+        <article class="stat-card"><div class="stat-top"><span>USED TODAY</span><span class="stat-icon">⌁</span></div><div class="stat-value" id="used">—</div><div class="stat-foot">Daily activity</div></article>
+        <article class="stat-card"><div class="stat-top"><span>TOTAL REQUESTS</span><span class="stat-icon">↗</span></div><div class="stat-value" id="total">—</div><div class="stat-foot">Recent activity shown below</div></article>
+      </section>
+
+      <section class="panel request-panel" id="home-view">
+        <div class="panel-heading"><div><div class="eyebrow">PLAYER SERVICES / 01</div><h2>LIKE REQUEST</h2></div><span class="panel-number">01</span></div>
+        <p class="panel-description">Enter your in-game player details to run a demo request.</p>
+        <form id="like-form">
+          <label for="region">PLAYER REGION</label>
+          <div class="select-wrap"><select id="region" required><option value="BD">🇧🇩 Bangladesh (BD)</option><option value="IND">🇮🇳 India (IND)</option><option value="BR">🇧🇷 Brazil (BR)</option><option value="ID">🇮🇩 Indonesia (ID)</option><option value="US">🇺🇸 United States (US)</option><option value="SG">🇸🇬 Singapore (SG)</option><option value="TH">🇹🇭 Thailand (TH)</option><option value="ME">🌍 Middle East (ME)</option><option value="PK">🇵🇰 Pakistan (PK)</option><option value="EU">🇪🇺 Europe (EU)</option></select><span>⌄</span></div>
+          <label for="uid">PLAYER UID</label>
+          <div class="input-wrap"><span class="input-prefix">#</span><input id="uid" inputmode="numeric" autocomplete="off" maxlength="20" minlength="5" placeholder="Enter your 5–20 digit UID" required><span class="input-check">ID</span></div>
+          <div class="form-hint">Double-check your UID before submitting.</div>
+          <button class="submit-btn" id="submit-btn" type="submit"><span>SUBMIT DEMO REQUEST</span><b>↗</b></button>
+        </form>
+        <div class="result-card hidden" id="result-card" aria-live="polite"></div>
+        <div class="error-message hidden" id="error-message" role="alert"></div>
+      </section>
+
+      <section class="panel hidden" id="history-view">
+        <div class="panel-heading"><div><div class="eyebrow">PLAYER SERVICES / 02</div><h2>REQUEST LOG</h2></div><span class="panel-number">02</span></div>
+        <div id="history-list" class="history-list"><div class="empty-state">Loading your activity…</div></div>
+      </section>
+
+      <section class="panel hidden" id="profile-view">
+        <div class="panel-heading"><div><div class="eyebrow">PLAYER SERVICES / 03</div><h2>PLAYER PROFILE</h2></div><span class="panel-number">03</span></div>
+        <div class="profile-card"><div class="profile-avatar" id="profile-avatar">P</div><div><b id="profile-name">Player</b><small id="profile-username">Telegram account</small><span class="profile-status">● VERIFIED TELEGRAM SESSION</span></div></div>
+        <div class="profile-row"><span>Telegram ID</span><b id="profile-id">—</b></div>
+        <div class="profile-row"><span>Daily limit</span><b id="profile-limit">—</b></div>
+        <div class="profile-row"><span>Requests used today</span><b id="profile-used">—</b></div>
+        <div class="profile-row"><span>Requests remaining</span><b id="profile-remaining">—</b></div>
+        <div class="profile-note">Your identity is verified using Telegram Mini App data. Never share your Telegram login code or bot credentials.</div>
+      </section>
+      <div id="loading-state" class="loading-state"><span class="loader"></span><p>CONNECTING TO ARENA</p></div>
+      <div id="auth-state" class="auth-state hidden"><div class="auth-symbol">!</div><h2>OPEN INSIDE TELEGRAM</h2><p>This Mini App needs a secure Telegram session. Open it using the button in the bot chat.</p></div>
+    </main>
+
+    <nav class="bottom-nav" aria-label="Main navigation">
+      <button class="nav-item active" data-view="home"><span>⌂</span><small>HOME</small></button>
+      <button class="nav-item" data-view="history"><span>▤</span><small>HISTORY</small></button>
+      <button class="nav-item" data-view="profile"><span>◉</span><small>PROFILE</small></button>
+    </nav>
+    <footer>FIRE ARENA <span>•</span> COMMUNITY DEMO <span>•</span> NOT AFFILIATED WITH GARENA</footer>
+  </div>
+</body>
+</html>
