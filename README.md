@@ -16,10 +16,25 @@ This project intentionally uses a local mock provider. It creates clearly labell
 - Atomic daily quota reservation (PostgreSQL/SQLite)
 - User ban/unban and per-user daily limits
 - Admin commands: `/admin`, `/stats`, `/ban`, `/unban`, `/setlimit`
+- Stage 4: admin-only broadcast with audience preview, explicit confirmation, queued delivery and sent/failed counts
+- Stage 4: persistent maintenance mode that blocks demo requests for non-admin users
+- Stage 4: referral deep links with one referral attribution per Telegram user; referral tracking does not grant rewards
+- Stage 4: seven-day request and user-growth analytics
 - Password-protected web dashboard with user management and recent demo requests
 - Telegram webhook endpoint with secret-token validation
 - PostgreSQL in production; SQLite fallback for local testing
 - Render Blueprint configuration and health endpoint
+
+## Stage 4 admin tools
+
+Open the Mini App's **ADMIN** tab using the configured Telegram administrator account.
+
+- **Broadcast:** write a message, preview the non-banned audience, then explicitly confirm sending. Recent job counts show sent and failed deliveries. A job interrupted by a service restart is marked `interrupted`; it is not silently replayed.
+- **Maintenance:** switch maintenance mode on or off. Non-admin demo requests are blocked while administrators retain access.
+- **Analytics:** review the previous seven UTC days of demo requests, new users and referral totals.
+- **Referrals:** each player can copy a personal `/start ref_<id>` invite link. Self-referrals and repeat attributions are rejected. This demo tracks referrals only and does not issue rewards.
+
+Broadcast delivery runs in the web service process. Keep a single Render web-service instance for this implementation; a future multi-instance deployment should move broadcast execution to a dedicated durable queue/worker.
 
 ## Telegram Mini App
 
