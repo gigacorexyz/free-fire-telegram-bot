@@ -557,6 +557,22 @@ def api_like():
             "message": result["note"],
         }), 200
 
+@app.route("/api/referrals", methods=["GET"])
+def api_referrals():
+    with app.app_context():
+        user = miniapp_user()
+        if not user:
+            return jsonify({"error": "Telegram authentication failed."}), 401
+        if user.is_banned:
+            return jsonify({"error": "Your account is disabled."}), 403
+        try:
+            username = bot.get_me().username
+        except Exception:
+            username = None
+        link = f"https://t.me/{username}?start=ref_{user.id}" if username else None
+        return jsonify({"count": Referral.query.filter_by(referrer_user_id=user.id).count(), "link": link})
+
+
 @app.route("/api/leaderboard", methods=["GET"])
 def api_leaderboard():
     with app.app_context():
@@ -637,6 +653,113 @@ def api_admin_overview():
             } for item in recent],
             "global_daily_limit": DAILY_LIMIT,
         })
+
+
+@app.route("/api/admin/analytics", methods=["GET"])
+def api_admin_analytics():
+    with app.app_context():
+        admin, error = require_miniapp_admin()
+        if error:
+            return error
+        requests = []
+        users = []
+        for offset in range(6, -1, -1):
+            day = utc_today() - timedelta(days=offset)
+            requests.append({"date": day.isoformat(), "requests": LikeRequest.query.filter(func.date(LikeRequest.created_at) == day).count()})
+            users.append({"date": day.isoformat(), "users": User.query.filter(func.date(User.created_at) == day).count()})
+        return jsonify({"daily_requests": requests, "new_users": users, "referrals": Referral.query.count()})
+
+
+@app.route("/api/admin/maintenance", methods=["POST"])
+def api_admin_maintenance():
+    with app.app_context():
+        admin, error = require_miniapp_admin()
+        if error:
+            return error
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body.get("enabled"), bool):
+            return jsonify({"error": "enabled must be true or false."}), 400
+        set_maintenance(body["enabled"])
+        return jsonify({"success": True, "maintenance": maintenance_enabled()})
+
+
+broadcast_lock = threading.Lock()
+broadcast_thread = None
+
+
+def run_broadcast(job_id):
+    with app.app_context():
+        job = db.session.get(BroadcastJob, job_id)
+        if not job or job.status != "queued":
+            return
+        job.status = "running"
+        recipients = [row[0] for row in db.session.query(User.id).filter_by(is_banned=False).all()]
+        job.total = len(recipients)
+        message_text = job.message
+        db.session.commit()
+    for user_id in recipients:
+        try:
+            bot.send_message(user_id, message_text, disable_web_page_preview=True)
+            delivered = True
+        except Exception as exc:
+            log.info("Broadcast delivery failed for user %s: %s", user_id, type(exc).__name__)
+            delivered = False
+        with app.app_context():
+            current = db.session.get(BroadcastJob, job_id)
+            if current:
+                if delivered:
+                    current.sent += 1
+                else:
+                    current.failed += 1
+                db.session.commit()
+        time.sleep(0.04)
+    with app.app_context():
+        current = db.session.get(BroadcastJob, job_id)
+        if current:
+            current.status = "completed"
+            current.finished_at = datetime.now(timezone.utc)
+            db.session.commit()
+
+
+def launch_broadcast(job_id):
+    global broadcast_thread
+    with broadcast_lock:
+        if broadcast_thread and broadcast_thread.is_alive():
+            return False
+        broadcast_thread = threading.Thread(target=run_broadcast, args=(job_id,), daemon=True)
+        broadcast_thread.start()
+        return True
+
+
+@app.route("/api/admin/broadcast", methods=["GET", "POST"])
+def api_admin_broadcast():
+    with app.app_context():
+        admin, error = require_miniapp_admin()
+        if error:
+            return error
+        if request.method == "GET":
+            jobs = BroadcastJob.query.order_by(desc(BroadcastJob.created_at)).limit(10).all()
+            return jsonify({"jobs": [{"id": j.id, "status": j.status, "total": j.total, "sent": j.sent, "failed": j.failed} for j in jobs]})
+        body = request.get_json(silent=True) or {}
+        message_text = str(body.get("message", "")).strip()
+        action = str(body.get("action", "preview")).lower()
+        if not message_text or len(message_text) > 3500:
+            return jsonify({"error": "Message must contain 1–3500 characters."}), 400
+        audience = User.query.filter_by(is_banned=False).count()
+        if action == "preview":
+            return jsonify({"preview": True, "audience": audience, "message": message_text})
+        if action != "send" or body.get("confirm") is not True:
+            return jsonify({"error": "A preview confirmation is required."}), 400
+        if BroadcastJob.query.filter(BroadcastJob.status.in_(["queued", "running"])).first():
+            return jsonify({"error": "Another broadcast is already queued or running."}), 409
+        job = BroadcastJob(admin_id=admin.id, message=message_text, status="queued", total=audience)
+        db.session.add(job)
+        db.session.commit()
+        if not launch_broadcast(job.id):
+            job.status = "failed"
+            db.session.commit()
+            return jsonify({"error": "Broadcast worker is busy. Please retry."}), 409
+        return jsonify({"success": True, "job_id": job.id, "audience": audience, "status": "queued"}), 202
 
 
 @app.route("/api/admin/users", methods=["GET"])
