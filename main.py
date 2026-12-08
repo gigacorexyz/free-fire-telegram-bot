@@ -629,7 +629,7 @@ def initialize():
     if APP_URL.startswith("https://"):
         try:
             bot.set_chat_menu_button(menu_button=types.MenuButtonWebApp(
-                text="Open App", web_app=types.WebAppInfo(url=f"{APP_URL}/app")
+                type="web_app", text="Open App", web_app=types.WebAppInfo(url=f"{APP_URL}/app")
             ))
         except Exception:
             log.exception("Could not configure Telegram Mini App menu button")
