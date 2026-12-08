@@ -122,6 +122,20 @@ def is_admin(user_id):
     return user_id in ADMIN_IDS
 
 
+def maintenance_enabled():
+    setting = db.session.get(SystemSetting, "maintenance_mode")
+    return bool(setting and setting.value == "1")
+
+
+def set_maintenance(enabled):
+    setting = db.session.get(SystemSetting, "maintenance_mode")
+    if setting is None:
+        db.session.add(SystemSetting(key="maintenance_mode", value="1" if enabled else "0"))
+    else:
+        setting.value = "1" if enabled else "0"
+    db.session.commit()
+
+
 def touch_user(tg_user):
     user = db.session.get(User, tg_user.id)
     if user is None:
