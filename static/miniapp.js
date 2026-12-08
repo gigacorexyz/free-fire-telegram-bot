@@ -107,7 +107,10 @@
     button.addEventListener("click", async () => {
       const view = button.dataset.view;
       document.querySelectorAll(".nav-item").forEach(item => item.classList.toggle("active", item === button));
-      ["home", "history", "profile"].forEach(name => $(name + "-view").classList.toggle("hidden", name !== view));
+      ["home", "history", "leaderboard", "profile", "admin"].forEach(name => {
+        const panel = $(name + "-view");
+        if (panel) panel.classList.toggle("hidden", name !== view);
+      });
       $("error-message").classList.add("hidden");
       if (view === "history") {
         try {
@@ -120,6 +123,10 @@
           const data = await api("/api/leaderboard");
           renderLeaderboard(data.items || []);
         } catch (error) { showError(error.message); }
+      }
+      if (view === "admin" && state.user && state.user.is_admin) {
+        try { await loadAdminOverview(); }
+        catch (error) { showAdminMessage(error.message, true); }
       }
     });
   });
@@ -174,6 +181,145 @@
     }
   });
 
+
+  function showAdminMessage(message, isError = false) {
+    const target = $("admin-message");
+    target.textContent = message;
+    target.classList.remove("hidden");
+    target.classList.toggle("is-error", isError);
+  }
+
+  function renderAdminStats(stats) {
+    const target = $("admin-stats");
+    target.replaceChildren();
+    [["USERS", stats.total_users], ["BANNED", stats.banned_users], ["ALL REQUESTS", stats.total_requests], ["TODAY", stats.today_requests]].forEach(([label, value]) => {
+      const card = document.createElement("div");
+      card.className = "admin-stat";
+      const number = document.createElement("b");
+      number.textContent = value;
+      const caption = document.createElement("small");
+      caption.textContent = label;
+      card.append(number, caption);
+      target.append(card);
+    });
+  }
+
+  function renderAdminRecent(items) {
+    const target = $("admin-recent-list");
+    target.replaceChildren();
+    if (!items.length) {
+      target.innerHTML = '<div class="empty-state">No demo activity recorded yet.</div>';
+      return;
+    }
+    items.forEach(item => {
+      const row = document.createElement("div");
+      row.className = "history-item";
+      const left = document.createElement("div");
+      const title = document.createElement("b");
+      title.textContent = "UID " + item.uid + " · " + item.region;
+      const detail = document.createElement("small");
+      detail.textContent = (item.username ? "@" + item.username : "Telegram ID " + item.user_id) + " · " + (item.created_at ? new Date(item.created_at).toLocaleString() : "Date unavailable");
+      left.append(title, detail);
+      const status = document.createElement("span");
+      status.className = "history-status";
+      status.textContent = item.status || "MOCK";
+      row.append(left, status);
+      target.append(row);
+    });
+  }
+
+  async function loadAdminOverview() {
+    const data = await api("/api/admin/overview");
+    renderAdminStats(data.stats);
+    renderAdminRecent(data.recent || []);
+  }
+
+  function renderAdminUsers(items) {
+    const target = $("admin-user-list");
+    target.replaceChildren();
+    if (!items.length) {
+      target.innerHTML = '<div class="empty-state">No matching users found.</div>';
+      return;
+    }
+    items.forEach(user => {
+      const card = document.createElement("article");
+      card.className = "admin-user";
+      const top = document.createElement("div");
+      top.className = "admin-user-top";
+      const identity = document.createElement("div");
+      const name = document.createElement("b");
+      name.textContent = user.first_name || (user.username ? "@" + user.username : "Telegram player");
+      const meta = document.createElement("small");
+      meta.textContent = "ID " + user.id + (user.username ? " · @" + user.username : "");
+      identity.append(name, meta);
+      const status = document.createElement("span");
+      status.className = user.is_banned ? "admin-status banned" : "admin-status";
+      status.textContent = user.is_banned ? "BANNED" : "ACTIVE";
+      top.append(identity, status);
+      const details = document.createElement("div");
+      details.className = "admin-user-details";
+      details.textContent = user.total_requests + " requests · " + user.used_today + "/" + user.effective_limit + " used today · " + (user.daily_limit === null ? "Global limit" : "Custom limit");
+      const actions = document.createElement("div");
+      actions.className = "admin-actions";
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.textContent = user.is_banned ? "UNBAN" : "BAN";
+      toggle.addEventListener("click", () => updateAdminUser(user.id, user.is_banned ? "unban" : "ban"));
+      const limitInput = document.createElement("input");
+      limitInput.type = "number";
+      limitInput.min = "0";
+      limitInput.max = "1000";
+      limitInput.inputMode = "numeric";
+      limitInput.placeholder = "Limit";
+      limitInput.setAttribute("aria-label", "Daily limit for user " + user.id);
+      const setLimit = document.createElement("button");
+      setLimit.type = "button";
+      setLimit.textContent = "SET LIMIT";
+      setLimit.addEventListener("click", () => {
+        if (limitInput.value === "") { showAdminMessage("Enter a daily limit from 0 to 1000.", true); return; }
+        updateAdminUser(user.id, "set_limit", Number(limitInput.value));
+      });
+      const reset = document.createElement("button");
+      reset.type = "button";
+      reset.textContent = "DEFAULT";
+      reset.addEventListener("click", () => updateAdminUser(user.id, "reset_limit"));
+      actions.append(toggle, limitInput, setLimit, reset);
+      card.append(top, details, actions);
+      target.append(card);
+    });
+  }
+
+  async function searchAdminUsers() {
+    const query = $("admin-search-input").value.trim();
+    const data = await api("/api/admin/users?q=" + encodeURIComponent(query));
+    renderAdminUsers(data.items || []);
+  }
+
+  async function updateAdminUser(userId, action, limit) {
+    try {
+      const payload = { action };
+      if (typeof limit === "number") payload.limit = limit;
+      await api("/api/admin/users/" + userId, { method: "POST", body: JSON.stringify(payload) });
+      showAdminMessage("User account updated successfully.");
+      await searchAdminUsers();
+      await loadAdminOverview();
+    } catch (error) {
+      showAdminMessage(error.message, true);
+    }
+  }
+
+  $("admin-search-btn").addEventListener("click", async () => {
+    try { await searchAdminUsers(); }
+    catch (error) { showAdminMessage(error.message, true); }
+  });
+  $("admin-search-input").addEventListener("keydown", async event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      try { await searchAdminUsers(); }
+      catch (error) { showAdminMessage(error.message, true); }
+    }
+  });
+
   async function boot() {
     if (!tg || !initData) {
       showAuth("Open this Mini App from the Free Fire bot chat in Telegram. Direct browser access is not authenticated.");
@@ -182,6 +328,7 @@
     try {
       const user = await api("/api/me");
       updateDashboard(user);
+      if (user.is_admin) $("admin-nav").classList.remove("hidden");
       $("loading-state").classList.add("hidden");
       $("home-view").classList.remove("hidden");
       renderHistory(user.recent_requests || []);
