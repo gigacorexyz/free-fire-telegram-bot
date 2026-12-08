@@ -74,6 +74,30 @@
     });
   }
 
+  function renderLeaderboard(items) {
+    const target = $("leaderboard-list");
+    target.replaceChildren();
+    if (!items.length) {
+      target.innerHTML = '<div class="empty-state">No demo activity yet. Submit a request to appear here.</div>';
+      return;
+    }
+    items.forEach(item => {
+      const row = document.createElement("div");
+      row.className = "leaderboard-item" + (item.is_you ? " is-you" : "");
+      const rank = document.createElement("span");
+      rank.className = "leaderboard-rank";
+      rank.textContent = "#" + item.rank;
+      const name = document.createElement("b");
+      name.className = "leaderboard-name";
+      name.textContent = item.name + (item.is_you ? " (YOU)" : "");
+      const count = document.createElement("span");
+      count.className = "leaderboard-count";
+      count.textContent = item.requests + " requests";
+      row.append(rank, name, count);
+      target.append(row);
+    });
+  }
+
   function showError(message) {
     $("error-message").textContent = message;
     $("error-message").classList.remove("hidden");
@@ -89,6 +113,12 @@
         try {
           const data = await api("/api/history");
           renderHistory(data.items || []);
+        } catch (error) { showError(error.message); }
+      }
+      if (view === "leaderboard") {
+        try {
+          const data = await api("/api/leaderboard");
+          renderLeaderboard(data.items || []);
         } catch (error) { showError(error.message); }
       }
     });
