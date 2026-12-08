@@ -24,6 +24,7 @@
   }
 
   function showAuth(message) {
+    document.body.classList.remove("is-loading");
     $("loading-state").classList.add("hidden");
     $("auth-state").classList.remove("hidden");
     $("auth-state").querySelector("p").textContent = message;
@@ -445,6 +446,7 @@
       updateDashboard(user);
       loadReferralInfo();
       if (user.is_admin) $("admin-nav").classList.remove("hidden");
+      document.body.classList.remove("is-loading");
       $("loading-state").classList.add("hidden");
       $("home-view").classList.remove("hidden");
       renderHistory(user.recent_requests || []);
