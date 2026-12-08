@@ -546,6 +546,123 @@ def api_leaderboard():
         return jsonify({"items": items, "metric": "total_demo_requests", "demo_only": True})
 
 
+
+
+def require_miniapp_admin():
+    """Authenticate the Telegram Mini App request and enforce server-side admin access."""
+    user = miniapp_user()
+    if not user:
+        return None, (jsonify({"error": "Telegram authentication failed."}), 401)
+    if not is_admin(user.id):
+        return None, (jsonify({"error": "Administrator access required."}), 403)
+    return user, None
+
+
+@app.route("/api/admin/overview", methods=["GET"])
+def api_admin_overview():
+    with app.app_context():
+        admin, error = require_miniapp_admin()
+        if error:
+            return error
+        today = utc_today().isoformat()
+        total_users = User.query.count()
+        banned_users = User.query.filter_by(is_banned=True).count()
+        total_requests = LikeRequest.query.count()
+        today_requests = LikeRequest.query.filter(
+            func.date(LikeRequest.created_at) == today
+        ).count()
+        recent = LikeRequest.query.order_by(desc(LikeRequest.created_at)).limit(10).all()
+        return jsonify({
+            "stats": {
+                "total_users": total_users,
+                "banned_users": banned_users,
+                "total_requests": total_requests,
+                "today_requests": today_requests,
+            },
+            "recent": [{
+                "user_id": item.user_id,
+                "username": item.username,
+                "uid": item.game_uid,
+                "region": item.region,
+                "status": item.status,
+                "created_at": item.created_at.isoformat() if item.created_at else None,
+            } for item in recent],
+            "global_daily_limit": DAILY_LIMIT,
+        })
+
+
+@app.route("/api/admin/users", methods=["GET"])
+def api_admin_users():
+    with app.app_context():
+        admin, error = require_miniapp_admin()
+        if error:
+            return error
+        query = request.args.get("q", "").strip()[:80]
+        users_query = User.query
+        if query:
+            filters = []
+            if query.isdigit():
+                filters.append(User.id == int(query))
+            filters.append(User.username.ilike(f"%{query.lstrip('@')}%"))
+            filters.append(User.first_name.ilike(f"%{query}%"))
+            users_query = users_query.filter(db.or_(*filters))
+        users = users_query.order_by(desc(User.created_at)).limit(50).all()
+        results = []
+        for item in users:
+            usage = Usage.query.filter_by(user_id=item.id, usage_date=utc_today()).first()
+            results.append({
+                "id": item.id,
+                "username": item.username,
+                "first_name": item.first_name,
+                "is_banned": item.is_banned,
+                "daily_limit": item.daily_limit,
+                "effective_limit": effective_limit(item),
+                "used_today": usage.count if usage else 0,
+                "total_requests": LikeRequest.query.filter_by(user_id=item.id).count(),
+                "created_at": item.created_at.isoformat() if item.created_at else None,
+            })
+        return jsonify({"items": results})
+
+
+@app.route("/api/admin/users/<int:user_id>", methods=["POST"])
+def api_admin_update_user(user_id):
+    with app.app_context():
+        admin, error = require_miniapp_admin()
+        if error:
+            return error
+        body = request.get_json(silent=True) or {}
+        action = str(body.get("action", "")).strip().lower()
+        target = db.session.get(User, user_id)
+        if not target:
+            return jsonify({"error": "User not found."}), 404
+        if target.id == admin.id and action == "ban":
+            return jsonify({"error": "You cannot ban your own administrator account."}), 400
+        if action == "ban":
+            target.is_banned = True
+        elif action == "unban":
+            target.is_banned = False
+        elif action == "reset_limit":
+            target.daily_limit = None
+        elif action == "set_limit":
+            try:
+                limit = int(body.get("limit"))
+            except (TypeError, ValueError):
+                return jsonify({"error": "Enter a valid daily limit."}), 400
+            if not 0 <= limit <= 1000:
+                return jsonify({"error": "Daily limit must be between 0 and 1000."}), 400
+            target.daily_limit = limit
+        else:
+            return jsonify({"error": "Unsupported admin action."}), 400
+        db.session.commit()
+        return jsonify({
+            "success": True,
+            "user_id": target.id,
+            "is_banned": target.is_banned,
+            "daily_limit": effective_limit(target),
+            "uses_global_limit": target.daily_limit is None,
+        })
+
+
 @app.route("/")
 def home():
     return jsonify({"service": "Free Fire Telegram Demo Bot", "mode": "MOCK", "status": "ok"})
