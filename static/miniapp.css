@@ -21,3 +21,9 @@ body.is-loading main{height:100svh;min-height:100svh}
 /* Keep the splash as the only visible main content during startup. */
 body.is-loading main > :not(#loading-state):not(#auth-state){display:none!important}
 body.is-loading #loading-state{display:block!important}
+
+
+/* Splash overlay: independent of dashboard document flow */
+body.is-loading #loading-state.splash-loading{position:fixed!important;inset:0!important;z-index:99999!important;display:block!important;width:100vw!important;height:100vh!important;height:100dvh!important;min-height:100vh!important;margin:0!important;padding:0!important;background:#09000f!important;}
+body.is-loading #loading-state.splash-loading img{display:block!important;position:absolute!important;inset:0!important;width:100%!important;height:100%!important;object-fit:contain!important;object-position:center!important;}
+body.is-loading .app-shell{height:100vh!important;min-height:100vh!important;}
