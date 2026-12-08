@@ -8,6 +8,8 @@ This project intentionally uses a local mock provider. It creates clearly labell
 
 ## Features
 
+- Telegram Mini App with UID submission, profile, quota meter, and request history
+- Secure Telegram `initData` HMAC verification on every Mini App API request
 - `/start`, `/help`, `/like REGION UID`, `/remain`
 - Optional required-channel membership verification
 - One daily request per user by default (UTC day)
@@ -18,6 +20,14 @@ This project intentionally uses a local mock provider. It creates clearly labell
 - Telegram webhook endpoint with secret-token validation
 - PostgreSQL in production; SQLite fallback for local testing
 - Render Blueprint configuration and health endpoint
+
+## Telegram Mini App
+
+- The `/start` command provides an **Open Free Fire Mini App** button when `APP_URL` is an HTTPS URL. The bot also configures Telegram's persistent menu button.
+- Mini App URL: `https://YOUR-RENDER-SERVICE.onrender.com/app`
+- The Mini App authenticates users using Telegram Web Apps `initData`; the backend verifies the signature and rejects direct browser/API access without a valid Telegram session.
+- API endpoints: `GET /api/me`, `GET /api/history`, and `POST /api/like`.
+- The interface is a mobile-first, Free Fire-inspired community demo UI. It is not an official Garena product.
 
 ## Deploy to Render
 
@@ -32,7 +42,7 @@ This project intentionally uses a local mock provider. It creates clearly labell
 5. Render generates `WEBHOOK_SECRET` and `SECRET_KEY`. The Blueprint also provisions PostgreSQL and sets `DATABASE_URL`.
 6. Wait for deploy. Open `https://your-service.onrender.com/health`; it should return `{"status":"healthy","mode":"MOCK"}`.
 7. Open `/dashboard/login` on your Render URL and sign in with `DASHBOARD_USERNAME` (default `admin`) and your dashboard password.
-8. Send `/start` to your Telegram bot, then `/like BD 123456789` to test the mock flow.
+8. Send `/start` to your Telegram bot and open the Mini App button. Submit a demo UID to test the Mini App. Text commands `/like BD 123456789` and `/remain` remain available.
 
 Render free services may sleep when idle, and free database availability, retention, and limits can change. Check current Render plan details before relying on free-tier persistence or uptime.
 
@@ -81,8 +91,11 @@ main.py
 templates/
   login.html
   dashboard.html
+  miniapp.html
 static/
   style.css
+  miniapp.css
+  miniapp.js
 requirements.txt
 render.yaml
 .env.example
