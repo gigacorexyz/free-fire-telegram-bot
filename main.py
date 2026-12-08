@@ -5,15 +5,24 @@ import time
 import hmac
 import hashlib
 import json
-from urllib.parse import parse_qsl
+import re
+from pathlib import Path
+from secrets import token_urlsafe
+from functools import lru_cache
+from urllib.parse import urlsplit
 from datetime import datetime, timezone, timedelta
 from functools import wraps
 
-from flask import Flask, request, jsonify, render_template, redirect, url_for, session, flash
-from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import func, desc, or_
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from flask import Flask, abort, g, request, jsonify, render_template, redirect, url_for, session, flash
+from dbtools import RuleError, allowed, as_api, db, now
+from commerce import accept_payment, audit, pre_checkout, save_setting, store
+from ads import postback
+import store_admin  # Registers admin routes on the store blueprint.
+from identity import register_user, validate_init_data
+from likes import AuthorizedLikesAPI, global_limit, like_history, like_stats, request_like, used_today
+from store_models import install_catalog
+from legacy_models import BroadcastJob, LikeRequest, Referral, RewardClaim, RewardWallet, SystemSetting, Usage, User
+from sqlalchemy import desc, event, func, inspect, or_, select
 import telebot
 from telebot import types
 
@@ -26,6 +35,17 @@ if not BOT_TOKEN:
 
 APP_URL = os.getenv("APP_URL", "").strip().rstrip("/")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
+if WEBHOOK_SECRET and not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", WEBHOOK_SECRET):
+    WEBHOOK_SECRET = hashlib.sha256(WEBHOOK_SECRET.encode()).hexdigest()
+BOT_MODE = os.getenv("BOT_MODE", "webhook" if APP_URL else "disabled").strip().lower()
+TELEGRAM_ENABLED = os.getenv("TELEGRAM_TOKEN_ROTATED") == "1"
+if BOT_MODE not in {"webhook", "polling", "disabled"}:
+    raise RuntimeError("BOT_MODE must be webhook, polling, or disabled.")
+if BOT_MODE == "polling" and APP_URL:
+    raise RuntimeError("Use polling with a separate development bot and without APP_URL.")
+if TELEGRAM_ENABLED and BOT_MODE == "webhook" and (not APP_URL.startswith("https://") or not WEBHOOK_SECRET):
+    raise RuntimeError("Webhook mode requires an HTTPS APP_URL and WEBHOOK_SECRET.")
+LIKES_PROVIDER = AuthorizedLikesAPI()
 WEBHOOK_PATH = "/telegram/webhook"
 WEBHOOK_URL = f"{APP_URL}{WEBHOOK_PATH}" if APP_URL else ""
 ADMIN_IDS = {
@@ -41,8 +61,10 @@ DASHBOARD_USERNAME = os.getenv("DASHBOARD_USERNAME", "admin")
 DASHBOARD_PASSWORD = os.getenv("DASHBOARD_PASSWORD", "")
 SECRET_KEY = os.getenv("SECRET_KEY", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///bot.db")
-if DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+if DATABASE_URL.startswith(("postgres://", "postgresql://")):
+    DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL.split("://", 1)[1]
+if os.getenv("RENDER") == "true" and not DATABASE_URL.startswith("postgresql"):
+    raise RuntimeError("Render requires a persistent PostgreSQL DATABASE_URL.")
 
 if not SECRET_KEY:
     raise RuntimeError("SECRET_KEY is required. Generate a long random value.")
@@ -57,80 +79,23 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=bool(APP_URL.startswith("https://")),
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+    MAX_CONTENT_LENGTH=2 * 1024 * 1024 + 16 * 1024,
+    MAX_FORM_PARTS=12,
+    TELEGRAM_ENABLED=TELEGRAM_ENABLED,
 )
-db = SQLAlchemy(app)
+db.init_app(app)
 bot = telebot.TeleBot(BOT_TOKEN, threaded=True)
+bot_user_name = None
 
 
-class User(db.Model):
-    id = db.Column(db.BigInteger, primary_key=True)
-    username = db.Column(db.String(128))
-    first_name = db.Column(db.String(128))
-    is_banned = db.Column(db.Boolean, default=False, nullable=False)
-    daily_limit = db.Column(db.Integer, nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+@lru_cache(maxsize=32)
+def asset(filename):
+    digest = hashlib.sha256((Path(app.static_folder) / filename).read_bytes()).hexdigest()[:12]
+    return url_for("static", filename=filename, v=digest)
 
 
-class Usage(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    user_id = db.Column(db.BigInteger, db.ForeignKey("user.id"), nullable=False)
-    usage_date = db.Column(db.Date, nullable=False)
-    count = db.Column(db.Integer, nullable=False, default=0)
-    __table_args__ = (db.UniqueConstraint("user_id", "usage_date", name="uq_usage_user_date"),)
-
-
-class LikeRequest(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    user_id = db.Column(db.BigInteger, db.ForeignKey("user.id"), nullable=False)
-    username = db.Column(db.String(128))
-    region = db.Column(db.String(24), nullable=False)
-    game_uid = db.Column(db.String(32), nullable=False)
-    status = db.Column(db.String(24), nullable=False, default="MOCK")
-    response_text = db.Column(db.Text)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
-
-
-class SystemSetting(db.Model):
-    key = db.Column(db.String(64), primary_key=True)
-    value = db.Column(db.String(512), nullable=False, default="")
-
-
-class Referral(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    referred_user_id = db.Column(db.BigInteger, db.ForeignKey("user.id"), unique=True, nullable=False)
-    referrer_user_id = db.Column(db.BigInteger, db.ForeignKey("user.id"), nullable=False, index=True)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
-
-
-class RewardWallet(db.Model):
-    user_id = db.Column(db.BigInteger, db.ForeignKey("user.id"), primary_key=True)
-    coins = db.Column(db.Integer, nullable=False, default=0)
-    xp = db.Column(db.Integer, nullable=False, default=0)
-    current_streak = db.Column(db.Integer, nullable=False, default=0)
-    last_checkin = db.Column(db.Date)
-
-
-class RewardClaim(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    user_id = db.Column(db.BigInteger, db.ForeignKey("user.id"), nullable=False, index=True)
-    reward_key = db.Column(db.String(48), nullable=False)
-    reward_date = db.Column(db.Date, nullable=False)
-    coins = db.Column(db.Integer, nullable=False, default=0)
-    xp = db.Column(db.Integer, nullable=False, default=0)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
-    __table_args__ = (db.UniqueConstraint("user_id", "reward_key", "reward_date", name="uq_reward_user_key_date"),)
-
-
-class BroadcastJob(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    admin_id = db.Column(db.BigInteger, nullable=False)
-    message = db.Column(db.Text, nullable=False)
-    status = db.Column(db.String(20), nullable=False, default="queued")
-    total = db.Column(db.Integer, nullable=False, default=0)
-    sent = db.Column(db.Integer, nullable=False, default=0)
-    failed = db.Column(db.Integer, nullable=False, default=0)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
-    finished_at = db.Column(db.DateTime(timezone=True))
+app.jinja_env.globals.update(asset=asset)
 
 
 def utc_today():
@@ -155,105 +120,72 @@ def set_maintenance(enabled):
     db.session.commit()
 
 
-def touch_user(tg_user):
-    user = db.session.get(User, tg_user.id)
-    if user is None:
-        user = User(id=tg_user.id)
-        db.session.add(user)
-    user.username = tg_user.username
-    user.first_name = tg_user.first_name
-    db.session.commit()
-    return user
+def touch_user(tg_user, invite=""):
+    return register_user(tg_user.id, tg_user.username, tg_user.first_name, invite)
 
 
 def effective_limit(user):
-    return user.daily_limit if user.daily_limit is not None else DAILY_LIMIT
-
-
-def reserve_daily_slot(user):
-    """Atomically reserve a daily request slot to prevent concurrent quota bypass."""
-    today = utc_today()
-    limit = effective_limit(user)
-    dialect = db.engine.dialect.name
-    if dialect == "postgresql":
-        stmt = pg_insert(Usage).values(user_id=user.id, usage_date=today, count=1)
-    else:
-        stmt = sqlite_insert(Usage).values(user_id=user.id, usage_date=today, count=1)
-    stmt = stmt.on_conflict_do_update(
-        index_elements=["user_id", "usage_date"],
-        set_={"count": Usage.count + 1},
-        where=Usage.count < limit,
-    ).returning(Usage.count)
-    result = db.session.execute(stmt).scalar_one_or_none()
-    db.session.commit()
-    return result is not None
+    return user.daily_limit if user.daily_limit is not None else global_limit(DAILY_LIMIT)
 
 
 def remaining_today(user):
-    row = Usage.query.filter_by(user_id=user.id, usage_date=utc_today()).first()
-    return max(0, effective_limit(user) - (row.count if row else 0))
+    return max(0, effective_limit(user) - used_today(user.id))
+
+
+def configured_channels():
+    setting = db.session.get(SystemSetting, "required_channels")
+    return json.loads(setting.value) if setting else REQUIRED_CHANNELS
+
+
+def channel_member(channel, user_id):
+    try:
+        member = bot.get_chat_member(channel, user_id)
+        return member.status in {"member", "administrator", "creator"} or (
+            member.status == "restricted" and getattr(member, "is_member", False)
+        )
+    except Exception as error:
+        log.warning("Telegram membership check failed (%s)", type(error).__name__)
+        return False
 
 
 def check_membership(user_id):
-    if not REQUIRED_CHANNELS:
-        return True
-    for channel in REQUIRED_CHANNELS:
-        try:
-            member = bot.get_chat_member(channel, user_id)
-            if member.status in ("left", "kicked"):
-                return False
-        except Exception:
-            log.exception("Could not verify membership for %s", channel)
-            return False
-    return True
-
-
-def mock_like_result(region, uid):
-    """Deterministic demo result; it never contacts or modifies Free Fire accounts."""
-    seed = int(hashlib.sha256(f"{region}:{uid}:{utc_today()}".encode()).hexdigest()[:8], 16)
-    before = 1200 + seed % 18000
-    given = 100
-    return {
-        "nickname": f"DEMO_PLAYER_{uid[-4:]}",
-        "before": before,
-        "after": before + given,
-        "given": given,
-        "note": "DEMO ONLY — no likes were sent to Free Fire.",
-    }
+    return all(channel_member(channel, user_id) for channel in configured_channels())
 
 
 def make_join_markup():
     markup = types.InlineKeyboardMarkup()
-    for channel in REQUIRED_CHANNELS:
+    for channel in configured_channels():
         name = channel.lstrip("@")
-        markup.add(types.InlineKeyboardButton(f"Join {channel}", url=f"https://t.me/{name}"))
-    markup.add(types.InlineKeyboardButton("I've joined — Check", callback_data="check_join"))
+        if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", name):
+            markup.add(types.InlineKeyboardButton(f"Join {channel}", url=f"https://t.me/{name}"))
+    markup.add(types.InlineKeyboardButton("Verify membership", callback_data="check_join"))
     return markup
 
 
-def send_help(chat_id):
-    bot.send_message(
-        chat_id,
-        "🔥 *Free Fire Likes Demo Bot*\n\n"
-        "`/like REGION UID` — simulate a likes request\n"
-        "`/remain` — see today's remaining requests\n"
-        "`/help` — show this help\n\n"
-        "Example: `/like BD 123456789`\n"
-        "This bot is in MOCK mode. It does not deliver real likes.",
-        parse_mode="Markdown",
-    )
+def bot_username():
+    name = bot_user_name or os.getenv("TELEGRAM_BOT_USERNAME", "VeyraFreeFireDemoBot").lstrip("@")
+    return name if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", name) else None
+
+
+def send_help(chat_id, admin=False):
+    lines = [
+        "/start — Open the Free Fire Mini App",
+        "/like BD 123456789 — Request free likes for a player UID",
+        "/profile — View your remaining daily requests",
+        "/history — View your latest likes requests",
+        "/refer — Get your referral link",
+    ]
+    if admin:
+        lines.append("/remain — View owner statistics")
+    bot.send_message(chat_id, "\n".join(lines))
 
 
 @bot.message_handler(commands=["start"])
 def start_cmd(message):
     with app.app_context():
-        user = touch_user(message.from_user)
         start_parts = (message.text or "").split(maxsplit=1)
-        if len(start_parts) == 2 and start_parts[1].startswith("ref_") and start_parts[1][4:].isdigit():
-            referrer_id = int(start_parts[1][4:])
-            if referrer_id != user.id and db.session.get(User, referrer_id) and not Referral.query.filter_by(referred_user_id=user.id).first():
-                db.session.add(Referral(referred_user_id=user.id, referrer_user_id=referrer_id))
-                db.session.commit()
+        invite = start_parts[1] if len(start_parts) == 2 and message.chat.type == "private" else ""
+        user = touch_user(message.from_user, invite)
         if user.is_banned:
             bot.reply_to(message, "Your access has been disabled. Contact an administrator.")
             return
@@ -265,11 +197,11 @@ def start_cmd(message):
             )
             return
         welcome = (
-            f"Welcome, {message.from_user.first_name or 'player'}! 👋\n"
-            "Open the Mini App to submit a player UID, view your daily quota and request history.\n\n"
-            "⚠️ MOCK MODE: requests are simulated; no real likes are delivered."
+            f"Welcome, {message.from_user.first_name or 'player'}.\n"
+            "Open Fire Arena to see the store, rewards and order history. "
+            "Use /like for a free request and /profile for your daily quota."
         )
-        if APP_URL.startswith("https://"):
+        if APP_URL.startswith("https://") and message.chat.type == "private":
             markup = types.InlineKeyboardMarkup()
             markup.add(types.InlineKeyboardButton(
                 "🔥 Open Free Fire Mini App",
@@ -277,7 +209,7 @@ def start_cmd(message):
             ))
             bot.send_message(message.chat.id, welcome, reply_markup=markup)
         else:
-            bot.send_message(message.chat.id, welcome + "\nSet APP_URL to an HTTPS Render URL to enable the Mini App.")
+            bot.send_message(message.chat.id, welcome)
 
 
 @bot.callback_query_handler(func=lambda call: call.data == "check_join")
@@ -292,17 +224,62 @@ def check_join_callback(call):
 
 @bot.message_handler(commands=["help"])
 def help_cmd(message):
-    send_help(message.chat.id)
+    send_help(message.chat.id, is_admin(message.from_user.id))
 
 
 @bot.message_handler(commands=["remain"])
 def remain_cmd(message):
+    if not is_admin(message.from_user.id) or message.chat.type != "private":
+        bot.reply_to(message, "Owner statistics are available to administrators in the bot’s private chat.")
+        return
+    with app.app_context():
+        stats = like_stats(DAILY_LIMIT, LIKES_PROVIDER)
+        regions = ", ".join(f"{region}: {count}" for region, count in sorted(stats["regions"].items())) or "None"
+        bot.reply_to(message, "\n".join([
+            f"Registered users: {stats['total_users']}",
+            f"Active today (UTC): {stats['active_users']}",
+            f"Requests today: {stats['requests']}",
+            f"Successful: {stats['successful']} · Failed or unverified: {stats['failed']}",
+            f"Processing: {stats['processing']} · Unused quota: {stats['remaining']}",
+            f"Requests by region: {regions}",
+            "Likes source: " + ("configured" if stats["provider_configured"] else "unavailable"),
+        ]))
+
+
+@bot.message_handler(commands=["profile", "history", "refer"])
+def account_cmd(message):
+    if message.chat.type != "private":
+        bot.reply_to(message, "Open the bot’s private chat for account information.")
+        return
     with app.app_context():
         user = touch_user(message.from_user)
-        if user.is_banned:
-            bot.reply_to(message, "Your access has been disabled.")
+        if user.is_banned or not check_membership(user.id):
+            bot.reply_to(message, "Account or channel membership verification required.")
             return
-        bot.reply_to(message, f"Today's remaining requests: {remaining_today(user)}/{effective_limit(user)}")
+        command = message.text.split()[0].split("@")[0].lower()
+        if command == "/profile":
+            text = f"Free likes today: {remaining_today(user)}/{effective_limit(user)} remaining. Reset at 00:00 UTC."
+        elif command == "/history":
+            rows = like_history(user.id, 8)
+            text = "\n".join(f"{row['region']} {row['uid']} · {row['message']}" for row in rows) or "No requests yet."
+        else:
+            username = bot_username()
+            text = f"https://t.me/{username}?start=ref_{user.id}" if username else "The referral link is unavailable."
+        bot.reply_to(message, text)
+
+
+@bot.message_handler(commands=["terms"])
+def terms_cmd(message):
+    bot.reply_to(message, f"Store terms and refunds: {APP_URL}/app/terms" if APP_URL else "See store terms in the Mini App.")
+
+
+@bot.message_handler(commands=["paysupport"])
+def payment_support_cmd(message):
+    support = os.getenv("SUPPORT_TELEGRAM_USERNAME", "").lstrip("@")
+    text = "Open Orders in the Mini App and keep the order ID for support."
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", support):
+        text += f" Contact https://t.me/{support}."
+    bot.reply_to(message, text)
 
 
 @bot.message_handler(commands=["like"])
@@ -310,52 +287,56 @@ def like_cmd(message):
     with app.app_context():
         user = touch_user(message.from_user)
         if user.is_banned:
-            bot.reply_to(message, "Your access has been disabled.")
+            bot.reply_to(message, "Your account is disabled.")
             return
-        if not check_membership(message.from_user.id):
-            bot.reply_to(message, "Join the required channel(s) first.", reply_markup=make_join_markup())
+        if not check_membership(user.id):
+            bot.reply_to(message, "Join the required channels first.", reply_markup=make_join_markup())
             return
         if maintenance_enabled() and not is_admin(user.id):
-            bot.reply_to(message, "🛠 The service is temporarily under maintenance. Please try again later.")
+            bot.reply_to(message, "The service is temporarily under maintenance.")
             return
         parts = (message.text or "").split()
         if len(parts) != 3:
-            bot.reply_to(message, "Usage: `/like REGION UID`\nExample: `/like BD 123456789`", parse_mode="Markdown")
+            bot.reply_to(message, "Usage: /like BD 123456789")
             return
-        region, uid = parts[1].upper(), parts[2]
-        if not (2 <= len(region) <= 8 and region.isalpha()):
-            bot.reply_to(message, "Invalid region. Use letters only, e.g. BD, IND, BR.")
+        user_id = user.id
+        if not allowed("free-likes", user_id, 10, 60):
+            bot.reply_to(message, "Too many requests. Try again in a minute.")
             return
-        if not (5 <= len(uid) <= 20 and uid.isdigit()):
-            bot.reply_to(message, "Invalid UID. Use 5–20 digits.")
-            return
-        if not reserve_daily_slot(user):
-            bot.reply_to(message, f"Daily limit reached. Try again after 00:00 UTC. Limit: {effective_limit(user)} per day.")
-            return
-        result = mock_like_result(region, uid)
-        response = (
-            "🧪 *MOCK REQUEST COMPLETED*\n\n"
-            f"👤 Nickname: `{result['nickname']}`\n"
-            f"🆔 UID: `{uid}`\n"
-            f"🌍 Region: `{region}`\n"
-            f"❤️ Likes before: `{result['before']}`\n"
-            f"❤️ Likes after: `{result['after']}`\n"
-            f"➕ Simulated likes: `{result['given']}`\n\n"
-            "⚠️ *DEMO ONLY:* No likes were sent to Free Fire.\n"
-            f"Requests remaining today: `{remaining_today(user)}`"
-        )
-        db.session.add(
-            LikeRequest(
-                user_id=user.id,
-                username=user.username,
-                region=region,
-                game_uid=uid,
-                status="MOCK",
-                response_text=result["note"],
+        progress = None
+
+        def processing_notice():
+            nonlocal progress
+            try:
+                progress = bot.reply_to(message, "Processing your free likes request…")
+            except Exception as error:
+                log.warning("Could not send likes progress (%s)", type(error).__name__)
+
+        try:
+            result = request_like(
+                user_id, parts[1], parts[2], f"bot:{message.chat.id}:{message.message_id}:{user_id}",
+                DAILY_LIMIT, LIKES_PROVIDER, on_processing=processing_notice,
             )
-        )
-        db.session.commit()
-        bot.reply_to(message, response, parse_mode="Markdown")
+        except RuleError as error:
+            db.session.rollback()
+            bot.reply_to(message, str(error))
+            return
+        lines = [result["message"], f"Player UID: {result['uid']} · {result['region']}"]
+        for key, label in (
+            ("player_name", "Player"), ("likes_before", "Likes before"),
+            ("likes_after", "Likes after"), ("likes_added", "Likes added"),
+        ):
+            if result.get(key) is not None:
+                lines.append(f"{label}: {result[key]}")
+        lines.append(f"Free requests left today: {result['remaining_today']}")
+        text = "\n".join(lines)
+        if progress:
+            try:
+                bot.edit_message_text(text, chat_id=progress.chat.id, message_id=progress.message_id)
+                return
+            except Exception as error:
+                log.warning("Could not edit likes result (%s)", type(error).__name__)
+        bot.reply_to(message, text)
 
 
 @bot.message_handler(commands=["admin"])
@@ -377,7 +358,7 @@ def admin_cmd(message):
 
 @bot.message_handler(commands=["stats"])
 def stats_cmd(message):
-    if not is_admin(message.from_user.id):
+    if not is_admin(message.from_user.id) or message.chat.type != "private":
         return
     with app.app_context():
         users = User.query.count()
@@ -426,62 +407,61 @@ def setlimit_cmd(message):
 
 
 
-def validate_telegram_init_data(init_data):
-    """Validate Telegram Mini App initData using Telegram's documented HMAC scheme."""
-    if not init_data or len(init_data) > 8192:
-        return None
-    try:
-        pairs = parse_qsl(init_data, keep_blank_values=True, strict_parsing=True)
-        data = dict(pairs)
-        received_hash = data.pop("hash", "")
-        if not received_hash or len(received_hash) != 64:
-            return None
-        check_string = "\n".join(f"{key}={value}" for key, value in sorted(data.items()))
-        secret_key = hmac.new(b"WebAppData", BOT_TOKEN.encode("utf-8"), hashlib.sha256).digest()
-        calculated = hmac.new(secret_key, check_string.encode("utf-8"), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(calculated, received_hash):
-            return None
-        auth_date = int(data.get("auth_date", "0"))
-        now = int(datetime.now(timezone.utc).timestamp())
-        if auth_date > now + 60 or now - auth_date > 86400:
-            return None
-        user_data = json.loads(data.get("user", "{}"))
-        user_id = int(user_data.get("id", 0))
-        if user_id <= 0:
-            return None
-        return user_data
-    except (ValueError, TypeError, json.JSONDecodeError):
-        return None
-
-
 def miniapp_user():
-    telegram_user = validate_telegram_init_data(request.headers.get("X-Telegram-Init-Data", ""))
-    if not telegram_user:
+    if "current_miniapp_user" in g:
+        return g.current_miniapp_user
+    if not TELEGRAM_ENABLED:
         return None
-    user = db.session.get(User, int(telegram_user["id"]))
-    if user is None:
-        user = User(id=int(telegram_user["id"]))
-        db.session.add(user)
-    user.username = telegram_user.get("username")
-    user.first_name = telegram_user.get("first_name")
-    db.session.commit()
-    return user
+    auth = validate_init_data(request.headers.get("X-Telegram-Init-Data", ""), BOT_TOKEN)
+    if not auth:
+        return None
+    info, invite = auth
+    g.current_miniapp_user = register_user(info["id"], info.get("username"), info.get("first_name"), invite)
+    return g.current_miniapp_user
+
 
 @app.before_request
 def enforce_maintenance_mode():
-    # Keep authentication and admin controls reachable, but block every normal Mini App API
-    # while maintenance is active. Admins are deliberately exempt.
-    if not maintenance_enabled():
+    if request.method in {"GET", "HEAD", "OPTIONS"} or not request.path.startswith("/api/"):
         return None
-    if not request.path.startswith("/api/") or request.path == "/api/me" or request.path.startswith("/api/admin/"):
+    if request.path.startswith("/api/admin/"):
+        return None
+    if not maintenance_enabled():
         return None
     user = miniapp_user()
     if user and is_admin(user.id):
         return None
-    return jsonify({
-        "error": "🛠 Maintenance mode is active. The service will be back shortly.",
-        "maintenance": True
-    }), 503
+    return jsonify(error="The service is temporarily under maintenance.", maintenance=True), 503
+
+
+@app.before_request
+def protect_dashboard_forms():
+    if request.path.startswith("/dashboard") and request.method == "POST":
+        token = session.get("dashboard_csrf", "")
+        sent = request.form.get("csrf_token", "")
+        if not token or not hmac.compare_digest(token.encode(), sent.encode()):
+            abort(403)
+
+
+@app.context_processor
+def dashboard_csrf():
+    def token():
+        if "dashboard_csrf" not in session:
+            session["dashboard_csrf"] = token_urlsafe(32)
+        return session["dashboard_csrf"]
+
+    return {"csrf_token": token}
+
+
+@app.after_request
+def add_response_headers(response):
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if request.path.startswith(("/api/", "/dashboard", "/app")):
+        response.headers["Cache-Control"] = "no-store"
+    if request.path.startswith("/dashboard"):
+        response.headers["X-Frame-Options"] = "DENY"
+    return response
 
 
 def miniapp_user_payload(user):
@@ -497,128 +477,97 @@ def miniapp_user_payload(user):
         "used_today": used,
         "total_requests": LikeRequest.query.filter_by(user_id=user.id).count(),
         "remaining_today": max(0, limit - used),
-        "membership_required": bool(REQUIRED_CHANNELS),
+        "membership_required": bool(configured_channels()),
+        "support": support_link(),
         "maintenance": maintenance_enabled() and not is_admin(user.id),
         "referral_count": Referral.query.filter_by(referrer_user_id=user.id).count(),
     }
 
 
+def support_link():
+    username = os.getenv("SUPPORT_TELEGRAM_USERNAME", "").lstrip("@")
+    return f"https://t.me/{username}" if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", username) else None
+
+
 @app.route("/app")
 def mini_app():
-    return render_template("miniapp.html", app_title="Free Fire Arena")
+    return render_template("store.html", telegram_enabled=TELEGRAM_ENABLED, bot_username=bot_username())
 
 
-@app.route("/api/me", methods=["GET"])
+@app.route("/app/community")
+def community_app():
+    return render_template("miniapp.html", app_title="Fire Arena · Community")
+
+
+@app.get("/app/terms")
+def store_terms():
+    return render_template("terms.html", support=support_link())
+
+
+@app.get("/api/me")
 def api_me():
-    with app.app_context():
-        user = miniapp_user()
-        if not user:
-            return jsonify({"error": "Telegram authentication failed. Open this app inside Telegram."}), 401
-        if user.is_banned:
-            return jsonify({"error": "Your account is disabled."}), 403
-        if not check_membership(user.id):
-            return jsonify({"error": "Join the required Telegram channel(s) before using the app.", "membership_required": True}), 403
-        recent = LikeRequest.query.filter_by(user_id=user.id).order_by(desc(LikeRequest.created_at)).limit(5).all()
-        payload = miniapp_user_payload(user)
-        payload["recent_requests"] = [{
-            "region": item.region,
-            "uid": item.game_uid,
-            "status": item.status,
-            "created_at": item.created_at.isoformat() if item.created_at else None,
-        } for item in recent]
-        return jsonify(payload)
+    user = miniapp_user()
+    if not user:
+        if not TELEGRAM_ENABLED:
+            return jsonify(error="Telegram sign-in is temporarily paused."), 503
+        return jsonify(error="Open the Mini App inside Telegram to sign in."), 401
+    if user.is_banned:
+        return jsonify(error="Your account is disabled."), 403
+    if not check_membership(user.id):
+        channels = configured_channels()
+        return jsonify(error="Join the required Telegram channels before using the app.",
+                       membership_required=True, channels=channels), 403
+    payload = miniapp_user_payload(user)
+    payload["recent_requests"] = like_history(user.id, 5)
+    return jsonify(payload)
 
 
-@app.route("/api/history", methods=["GET"])
+@app.get("/api/history")
 def api_history():
-    with app.app_context():
-        user = miniapp_user()
-        if not user:
-            return jsonify({"error": "Telegram authentication failed."}), 401
-        if user.is_banned:
-            return jsonify({"error": "Your account is disabled."}), 403
-        if not check_membership(user.id):
-            return jsonify({"error": "Join the required Telegram channel(s) first."}), 403
-        items = LikeRequest.query.filter_by(user_id=user.id).order_by(desc(LikeRequest.created_at)).limit(30).all()
-        return jsonify({"items": [{
-            "region": item.region,
-            "uid": item.game_uid,
-            "status": item.status,
-            "created_at": item.created_at.isoformat() if item.created_at else None,
-            "response_text": item.response_text,
-        } for item in items]})
+    user = miniapp_user()
+    if not user:
+        return jsonify(error="Telegram authentication failed."), 401
+    if user.is_banned or not check_membership(user.id):
+        return jsonify(error="Account or channel membership verification required."), 403
+    return jsonify(items=like_history(user.id))
 
 
-@app.route("/api/like", methods=["POST"])
+@app.post("/api/like")
+@as_api
 def api_like():
-    with app.app_context():
-        user = miniapp_user()
-        if not user:
-            return jsonify({"error": "Telegram authentication failed. Reopen the Mini App from your Telegram bot."}), 401
-        if user.is_banned:
-            return jsonify({"error": "Your account is disabled."}), 403
-        if not check_membership(user.id):
-            return jsonify({"error": "Join the required Telegram channel(s) first.", "membership_required": True}), 403
-        if maintenance_enabled() and not is_admin(user.id):
-            return jsonify({"error": "The service is temporarily under maintenance.", "maintenance": True}), 503
-        body = request.get_json(silent=True) or {}
-        region = str(body.get("region", "")).strip().upper()
-        uid = str(body.get("uid", "")).strip()
-        if not (2 <= len(region) <= 8 and region.isalpha()):
-            return jsonify({"error": "Choose a valid region."}), 400
-        if not (5 <= len(uid) <= 20 and uid.isdigit()):
-            return jsonify({"error": "Player UID must contain 5–20 digits."}), 400
-        if not reserve_daily_slot(user):
-            return jsonify({
-                "error": "Daily request limit reached. Please try again after 00:00 UTC.",
-                "remaining_today": remaining_today(user),
-                "daily_limit": effective_limit(user),
-            }), 429
-        result = mock_like_result(region, uid)
-        db.session.add(LikeRequest(
-            user_id=user.id,
-            username=user.username,
-            region=region,
-            game_uid=uid,
-            status="MOCK",
-            response_text=result["note"],
-        ))
-        db.session.commit()
-        return jsonify({
-            "status": "MOCK",
-            "demo_only": True,
-            "nickname": result["nickname"],
-            "region": region,
-            "uid": uid,
-            "before": result["before"],
-            "after": result["after"],
-            "given": result["given"],
-            "remaining_today": remaining_today(user),
-            "message": result["note"],
-        }), 200
+    from commerce import body, request_id
 
-@app.route("/api/referrals", methods=["GET"])
+    user = miniapp_user()
+    if not user:
+        raise RuleError("Reopen the Mini App from the bot to sign in.", 401)
+    if user.is_banned or not check_membership(user.id):
+        raise RuleError("Account or channel membership verification required.", 403)
+    user_id = user.id
+    if not allowed("free-likes", user_id, 10, 60):
+        raise RuleError("Too many requests. Try again in a minute.", 429)
+    data = body()
+    key = f"web:{user_id}:{request_id(data)}"
+    return jsonify(request_like(user_id, data.get("region"), data.get("uid"), key, DAILY_LIMIT, LIKES_PROVIDER))
+
+
+@app.get("/api/referrals")
 def api_referrals():
-    with app.app_context():
-        user = miniapp_user()
-        if not user:
-            return jsonify({"error": "Telegram authentication failed."}), 401
-        if user.is_banned:
-            return jsonify({"error": "Your account is disabled."}), 403
-        try:
-            username = bot.get_me().username
-        except Exception:
-            username = None
-        link = f"https://t.me/{username}?start=ref_{user.id}" if username else None
-        return jsonify({"count": Referral.query.filter_by(referrer_user_id=user.id).count(), "link": link})
+    user = miniapp_user()
+    if not user:
+        return jsonify(error="Telegram authentication failed."), 401
+    if user.is_banned:
+        return jsonify(error="Your account is disabled."), 403
+    username = bot_username()
+    link = f"https://t.me/{username}?start=ref_{user.id}" if username else None
+    return jsonify(count=Referral.query.filter_by(referrer_user_id=user.id).count(), link=link)
 
 
 def reward_wallet_for(user_id):
     wallet = db.session.get(RewardWallet, user_id)
     if wallet is None:
-        wallet = RewardWallet(user_id=user_id)
-        db.session.add(wallet)
-        db.session.flush()
+        from dbtools import insert
+        db.session.execute(insert(RewardWallet).values(user_id=user_id).on_conflict_do_nothing())
+        wallet = db.session.get(RewardWallet, user_id)
     return wallet
 
 
@@ -788,7 +737,7 @@ def require_miniapp_admin():
     user = miniapp_user()
     if not user:
         return None, (jsonify({"error": "Telegram authentication failed."}), 401)
-    if not is_admin(user.id):
+    if user.is_banned or not is_admin(user.id):
         return None, (jsonify({"error": "Administrator access required."}), 403)
     return user, None
 
@@ -853,6 +802,8 @@ def api_admin_maintenance():
         if not isinstance(body.get("enabled"), bool):
             return jsonify({"error": "enabled must be true or false."}), 400
         set_maintenance(body["enabled"])
+        audit(admin.id, "maintenance_changed", "store", enabled=body["enabled"])
+        db.session.commit()
         return jsonify({"success": True, "maintenance": maintenance_enabled()})
 
 
@@ -999,6 +950,7 @@ def api_admin_update_user(user_id):
             target.daily_limit = limit
         else:
             return jsonify({"error": "Unsupported admin action."}), 400
+        audit(admin.id, "player_" + action, target.id, daily_limit=target.daily_limit)
         db.session.commit()
         return jsonify({
             "success": True,
@@ -1009,40 +961,57 @@ def api_admin_update_user(user_id):
         })
 
 
-@app.route("/")
+@app.get("/")
 def home():
-    return jsonify({"service": "Free Fire Telegram Demo Bot", "mode": "MOCK", "status": "ok"})
+    return redirect(url_for("mini_app"))
 
 
-@app.route("/health")
+@app.get("/health")
 def health():
     try:
         db.session.execute(db.text("SELECT 1"))
-        return jsonify({"status": "healthy", "mode": "MOCK"}), 200
-    except Exception:
-        log.exception("Health check failed")
-        return jsonify({"status": "unhealthy"}), 503
+        return jsonify(status="healthy", database=db.engine.dialect.name,
+                       telegram_auth="enabled" if TELEGRAM_ENABLED else "paused"), 200
+    except Exception as error:
+        log.error("Database health check failed (%s)", type(error).__name__)
+        return jsonify(status="unhealthy"), 503
 
 
-@app.route(WEBHOOK_PATH, methods=["POST"])
+@app.post(WEBHOOK_PATH)
 def telegram_webhook():
-    if WEBHOOK_SECRET:
-        supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
-        if not hmac.compare_digest(supplied, WEBHOOK_SECRET):
-            return "Forbidden", 403
+    supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not TELEGRAM_ENABLED or BOT_MODE != "webhook" or not WEBHOOK_SECRET:
+        return "Webhook disabled", 503
+    if not hmac.compare_digest(supplied.encode(), WEBHOOK_SECRET.encode()):
+        return "Forbidden", 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or type(data.get("update_id")) is not int:
+        return "Invalid update", 400
     try:
-        update = request.get_data().decode("utf-8")
-        bot.process_new_updates([types.Update.de_json(update)])
+        update = types.Update.de_json(data)
+        if update.pre_checkout_query:
+            pre_checkout(update.pre_checkout_query)
+        elif update.message and update.message.successful_payment:
+            accept_payment(update.message.from_user.id, update.message.successful_payment)
+        elif update.message and (data.get("message") or {}).get("refunded_payment"):
+            refund = types.RefundedPayment.de_json(data["message"]["refunded_payment"])
+            accept_payment(update.message.from_user.id, refund, refunded=True)
+        else:
+            bot.process_new_updates([update])
         return "OK", 200
-    except Exception:
-        log.exception("Webhook update processing failed")
+    except Exception as error:
+        db.session.rollback()
+        log.warning("Telegram update processing failed (%s)", type(error).__name__)
         return "Internal Server Error", 500
+
+
+app.add_url_rule("/callbacks/monetag", "monetag_postback", postback)
 
 
 def dashboard_login_required(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
-        if not session.get("dashboard_logged_in"):
+        if not session.get("ops_signed_in"):
             return redirect(url_for("login"))
         return fn(*args, **kwargs)
     return wrapper
@@ -1051,11 +1020,14 @@ def dashboard_login_required(fn):
 @app.route("/dashboard/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
+        if not allowed("dashboard-login", request.remote_addr or "unknown", 8, 900):
+            return render_template("login.html"), 429
         username = request.form.get("username", "")
         password = request.form.get("password", "")
-        if username == DASHBOARD_USERNAME and hmac.compare_digest(password, DASHBOARD_PASSWORD):
+        if username == DASHBOARD_USERNAME and hmac.compare_digest(password.encode(), DASHBOARD_PASSWORD.encode()):
             session.clear()
-            session["dashboard_logged_in"] = True
+            session["ops_signed_in"] = True
+            session.permanent = True
             return redirect(url_for("dashboard"))
         flash("Invalid username or password.")
     return render_template("login.html")
@@ -1085,7 +1057,7 @@ def dashboard():
         today_requests=today_requests,
         recent=recent,
         users=users,
-        global_limit=DAILY_LIMIT,
+        global_limit=global_limit(DAILY_LIMIT),
     )
 
 
@@ -1123,37 +1095,105 @@ def dashboard_limit(user_id):
     return redirect(url_for("dashboard"))
 
 
+@app.route("/api/admin/likes-settings", methods=["GET", "POST"])
+@as_api
+def api_likes_settings():
+    from commerce import body, number
+
+    admin, error = require_miniapp_admin()
+    if error:
+        return error
+    if request.method == "POST":
+        if not allowed("likes-settings", admin.id, 8, 60):
+            raise RuleError("Too many updates. Try again in a minute.", 429)
+        data = body()
+        limit = number(data, "daily_limit", 0, 1000)
+        channels = data.get("channels")
+        if not isinstance(channels, list) or len(channels) > 10 or any(
+            not isinstance(channel, str) or not re.fullmatch(r"@[A-Za-z][A-Za-z0-9_]{4,31}", channel)
+            for channel in channels
+        ):
+            raise RuleError("Enter up to 10 public channels as @channel usernames.")
+        normalized = list(dict.fromkeys(channel.lower() for channel in channels))
+        save_setting("required_channels", json.dumps(normalized))
+        save_setting("free_likes_daily_limit", limit)
+        audit(admin.id, "likes_settings", "free_likes", channels=normalized, daily_limit=limit)
+        db.session.commit()
+    return jsonify(channels=configured_channels(), stats=like_stats(DAILY_LIMIT, LIKES_PROVIDER))
+
+
+app.extensions["store_auth"] = {
+    "user": miniapp_user, "is_admin": is_admin, "membership": check_membership,
+    "channel_member": channel_member, "maintenance": maintenance_enabled, "likes": LIKES_PROVIDER,
+    "support": support_link,
+}
+app.extensions["telegram_bot"] = bot
+app.register_blueprint(store)
+
+
 def initialize():
     with app.app_context():
-        db.create_all()
-        interrupted = BroadcastJob.query.filter(BroadcastJob.status.in_(["queued", "running"])).all()
-        for job in interrupted:
-            job.status = "interrupted"
-        if interrupted:
-            db.session.commit()
-    if APP_URL.startswith("https://"):
-        try:
-            bot.set_chat_menu_button(menu_button=types.MenuButtonWebApp(
-                type="web_app", text="Open App", web_app=types.WebAppInfo(url=f"{APP_URL}/app")
-            ))
-        except Exception:
-            log.exception("Could not configure Telegram Mini App menu button")
-    if WEBHOOK_URL:
-        try:
-            bot.remove_webhook()
-            bot.set_webhook(
-                url=WEBHOOK_URL,
-                secret_token=WEBHOOK_SECRET or None,
-                drop_pending_updates=False,
-            )
-            log.info("Telegram webhook configured: %s", WEBHOOK_URL)
-        except Exception:
-            log.exception("Failed to configure Telegram webhook")
-    else:
-        log.warning("APP_URL not set; webhook is not configured. Set APP_URL to your Render URL.")
+        if db.engine.dialect.name == "sqlite":
+            @event.listens_for(db.engine, "connect")
+            def foreign_keys(connection, _):
+                connection.execute("PRAGMA foreign_keys = ON")
+        with db.engine.begin() as connection:
+            if connection.dialect.name == "postgresql":
+                connection.execute(db.text("SELECT pg_advisory_xact_lock(830690061)"))
+            legacy_tables = {"user", "like_request", "referral", "system_setting", "reward_wallet"}
+            prior = legacy_tables.intersection(inspect(connection).get_table_names())
+            if prior:
+                log.info("Database preflight found %d of %d legacy tables", len(prior), len(legacy_tables))
+            db.metadata.create_all(bind=connection)
+            ready = legacy_tables.intersection(inspect(connection).get_table_names())
+            if prior - ready:
+                raise RuntimeError("Legacy schema verification failed.")
+            present = connection.execute(select(User.id).limit(1)).first() is not None
+            log.info("Additive schema upgrade ready (%s); existing users present: %s",
+                     connection.dialect.name, present)
+        install_catalog()
+        BroadcastJob.query.filter(BroadcastJob.status.in_(["queued", "running"])).update(
+            {BroadcastJob.status: "interrupted"})
+        db.session.commit()
+
+
+def run_polling():
+    global bot_user_name
+
+    if not TELEGRAM_ENABLED or bot.get_webhook_info().url:
+        raise RuntimeError("Polling requires a separate enabled bot token with no webhook.")
+    bot_user_name = bot.get_me().username
+    try:
+        bot.infinity_polling(allowed_updates=["message", "callback_query"], skip_pending=False)
+    finally:
+        bot.stop_polling()
+
+
+def configure_webhook():
+    global bot_user_name
+
+    try:
+        bot_user_name = bot.get_me().username
+        if not bot.set_webhook(
+            url=WEBHOOK_URL, secret_token=WEBHOOK_SECRET,
+            allowed_updates=["message", "callback_query", "pre_checkout_query"], drop_pending_updates=False,
+        ):
+            log.error("Telegram did not accept webhook registration")
+            return
+        log.info("Telegram webhook registered")
+        bot.set_chat_menu_button(menu_button=types.MenuButtonWebApp(
+            type="web_app", text="Open App", web_app=types.WebAppInfo(url=f"{APP_URL}/app"),
+        ))
+    except Exception as error:
+        log.warning("Could not configure Telegram webhook or menu (%s)", type(error).__name__)
 
 
 initialize()
+if TELEGRAM_ENABLED and BOT_MODE == "webhook":
+    configure_webhook()
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "10000")))
+    if BOT_MODE == "polling":
+        run_polling()
+    else:
+        app.run(host="0.0.0.0", port=int(os.getenv("PORT", "10000")))

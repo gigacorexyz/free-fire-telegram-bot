@@ -11,8 +11,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800;900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="preload" as="image" href="/static/65443.png?v=splash3" fetchpriority="high">
   <link rel="stylesheet" href="/static/miniapp.css?v=stage5-1">
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script defer src="/static/miniapp.js?v=stage5-1"></script>
+  <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script defer src="{{ asset('miniapp.js') }}"></script>
 </head>
 <body class="is-loading">
   <div class="app-shell">
@@ -32,7 +32,7 @@
         <div class="hero-art" aria-hidden="true"><div class="art-ring"></div><div class="art-slash"></div><div class="art-letter">F</div><div class="art-caption">BATTLE<br>READY</div></div>
       </section>
 
-      <div class="demo-banner"><span class="demo-icon">!</span><div><b>DEMO ENVIRONMENT</b><small>Requests are simulated. No likes are sent to Free Fire.</small></div><span class="demo-pill">MOCK</span></div>
+      <div class="demo-banner"><span class="demo-icon">!</span><div><b>COMMUNITY</b><small>Daily XP and your activity archive.</small></div></div>
       <div id="maintenance-banner" class="maintenance-banner hidden" role="status">
         <strong>🛠 SERVICE UNDER MAINTENANCE</strong>
         <span>We're upgrading the arena. Player requests and activity tools are temporarily paused. Please check back soon.</span>
@@ -47,8 +47,8 @@
 
       <section class="panel request-panel" id="home-view">
         <div class="panel-heading"><div><div class="eyebrow">PLAYER SERVICES / 01</div><h2>LIKE REQUEST</h2></div><span class="panel-number">01</span></div>
-        <p class="panel-description">Enter your in-game player details to run a demo request.</p>
-        <form id="like-form">
+        <p class="panel-description"><a href="/app#free">Open the free likes request form</a> or <a href="/app">return to the store</a>.</p>
+        <form id="like-form" hidden>
           <label for="region">PLAYER REGION</label>
           <div class="select-wrap"><select id="region" required><option value="BD">🇧🇩 Bangladesh (BD)</option><option value="IND">🇮🇳 India (IND)</option><option value="BR">🇧🇷 Brazil (BR)</option><option value="ID">🇮🇩 Indonesia (ID)</option><option value="US">🇺🇸 United States (US)</option><option value="SG">🇸🇬 Singapore (SG)</option><option value="TH">🇹🇭 Thailand (TH)</option><option value="ME">🌍 Middle East (ME)</option><option value="PK">🇵🇰 Pakistan (PK)</option><option value="EU">🇪🇺 Europe (EU)</option></select><span>⌄</span></div>
           <label for="uid">PLAYER UID</label>
@@ -62,7 +62,7 @@
 
       <section class="panel hidden" id="rewards-view">
         <div class="panel-heading"><div><div class="eyebrow">PLAYER PROGRESSION / 05</div><h2>REWARDS & MISSIONS</h2></div><span class="panel-number">05</span></div>
-        <div class="profile-note">Virtual demo points only. Coins and XP have no cash value and provide no Free Fire benefits.</div>
+        <div class="profile-note">Community coins and XP are separate from redeemable Fire Arena points.</div>
         <div class="admin-stats rewards-wallet" id="rewards-wallet">
           <div class="admin-stat"><b id="reward-coins">—</b><small>VIRTUAL COINS</small></div>
           <div class="admin-stat"><b id="reward-xp">—</b><small>EXPERIENCE XP</small></div>
@@ -83,14 +83,14 @@
 
       <section class="panel hidden" id="history-view">
         <div class="panel-heading"><div><div class="eyebrow">PLAYER SERVICES / 02</div><h2>REQUEST LOG</h2></div><span class="panel-number">02</span></div>
-        <div id="history-list" class="history-list"><div class="empty-state">Loading your activity…</div></div>
+        <div id="history-list" class="history-list"><div class="empty-state">Loading Free Fire activity…</div></div>
       </section>
 
       <section class="panel hidden" id="leaderboard-view">
         <div class="panel-heading"><div><div class="eyebrow">COMMUNITY / 03</div><h2>ARENA LEADERBOARD</h2></div><span class="panel-number">03</span></div>
-        <p class="panel-description">Ranked by total demo requests. This is an activity ranking, not a real Free Fire ranking.</p>
+        <p class="panel-description">Ranked by total requests recorded in Fire Arena.</p>
         <div id="leaderboard-list" class="leaderboard-list"><div class="empty-state">Loading rankings…</div></div>
-        <div class="profile-note">MOCK MODE — rankings count demo activity only. No game likes or rewards are involved.</div>
+        <div class="profile-note">Historical demo entries remain in your request archive.</div>
       </section>
 
       <section class="panel hidden" id="admin-view">
@@ -120,9 +120,9 @@
           <div class="input-wrap"><input id="admin-search-input" type="search" autocomplete="off" placeholder="Telegram ID, username or name"><button id="admin-search-btn" type="button">SEARCH</button></div>
         </div>
         <div id="admin-user-list" class="admin-user-list"><div class="empty-state">Search for a player to manage their account.</div></div>
-        <div class="eyebrow admin-recent-title">RECENT DEMO ACTIVITY</div>
+        <div class="eyebrow admin-recent-title">RECENT LIKES ACTIVITY</div>
         <div id="admin-recent-list" class="history-list"><div class="empty-state">Loading activity…</div></div>
-        <div class="profile-note">Admin actions are verified on the server. Demo requests remain simulated and do not deliver Free Fire likes.</div>
+        <div class="profile-note">Manage store fulfillment and likes settings from the admin entry in Fire Arena.</div>
         <div id="admin-message" class="admin-message hidden" role="status"></div>
       </section>
 
@@ -135,7 +135,7 @@
         <div class="profile-row"><span>Requests remaining</span><b id="profile-remaining">—</b></div>
         <div class="admin-tool-card referral-card">
           <div class="eyebrow">INVITE YOUR FRIENDS</div><h3>REFERRAL LINK</h3>
-          <p class="panel-description">Share your personal link. One referral is counted per new Telegram account. No rewards are promised in this demo.</p>
+          <p class="panel-description">Share your personal link. One referral is counted per new Telegram account. See Fire Arena Rewards for the referral eligibility rules.</p>
           <div id="referral-count" class="profile-row">Successful referrals: —</div>
           <button id="referral-copy" type="button" disabled>LOADING REFERRAL LINK…</button>
         </div>
@@ -153,7 +153,7 @@
       <button class="nav-item" data-view="profile"><span>◉</span><small>PROFILE</small></button>
       <button class="nav-item hidden" id="admin-nav" data-view="admin"><span>⚙</span><small>ADMIN</small></button>
     </nav>
-    <footer>FIRE ARENA <span>•</span> COMMUNITY DEMO <span>•</span> NOT AFFILIATED WITH GARENA</footer>
+    <footer>FIRE ARENA <span>•</span> COMMUNITY <span>•</span> NOT AFFILIATED WITH GARENA</footer>
   </div>
 </body>
 </html>

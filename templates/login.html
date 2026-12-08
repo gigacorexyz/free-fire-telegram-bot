@@ -2,8 +2,8 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bot Admin Login</title><link rel="stylesheet" href="/static/style.css"></head>
 <body><main class="login card"><div class="eyebrow">CONTROL PANEL</div><h1>Admin sign in</h1>
-<p class="muted">Free Fire Telegram Demo Bot</p>
+<p class="muted">Fire Arena</p>
 {% with messages = get_flashed_messages() %}{% for message in messages %}<div class="alert">{{ message }}</div>{% endfor %}{% endwith %}
-<form method="post"><label>Username</label><input name="username" autocomplete="username" required>
+<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label>Username</label><input name="username" autocomplete="username" required>
 <label>Password</label><input name="password" type="password" autocomplete="current-password" required>
-<button type="submit">Sign in</button></form><p class="tiny">MOCK mode · No real likes are delivered</p></main></body></html>
+<button type="submit">Sign in</button></form><p class="tiny">Fire Arena operations</p></main></body></html>

@@ -10,14 +10,17 @@
   }
 
   async function api(path, options = {}) {
+    const timeout = new AbortController();
+    const timer = setTimeout(() => timeout.abort(), 6500);
     const response = await fetch(path, {
+      signal: timeout.signal,
       ...options,
       headers: {
         "Content-Type": "application/json",
         "X-Telegram-Init-Data": initData,
         ...(options.headers || {})
       }
-    });
+    }).finally(() => clearTimeout(timer));
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || "Request failed. Please try again.");
     return data;
@@ -68,7 +71,7 @@
   function renderHistory(items) {
     const target = $("history-list");
     if (!items.length) {
-      target.innerHTML = '<div class="empty-state">No requests yet. Your demo activity will appear here.</div>';
+      target.innerHTML = '<div class="empty-state">No free likes requests yet.</div>';
       return;
     }
     target.replaceChildren();
@@ -93,7 +96,7 @@
     const target = $("leaderboard-list");
     target.replaceChildren();
     if (!items.length) {
-      target.innerHTML = '<div class="empty-state">No demo activity yet. Submit a request to appear here.</div>';
+      target.innerHTML = '<div class="empty-state">No request activity on the leaderboard yet.</div>';
       return;
     }
     items.forEach(item => {
@@ -313,7 +316,7 @@
     const target = $("admin-recent-list");
     target.replaceChildren();
     if (!items.length) {
-      target.innerHTML = '<div class="empty-state">No demo activity recorded yet.</div>';
+      target.innerHTML = '<div class="empty-state">No likes activity recorded yet.</div>';
       return;
     }
     items.forEach(item => {
@@ -350,7 +353,7 @@
     target.append(summary);
     (analytics.daily_requests || []).forEach(day => {
       const line = document.createElement("div");
-      line.textContent = day.date + " — " + day.requests + " demo requests";
+      line.textContent = day.date + " — " + day.requests + " requests";
       target.append(line);
     });
     const broadcasts = await api("/api/admin/broadcast");

@@ -1,0 +1,142 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0c1017">
+  <title>Fire Arena · Free Fire Store</title>
+  <link rel="preload" as="image" href="{{ asset('65443.png') }}" fetchpriority="high">
+  <style>
+    :root { background: #0c1017; color: #f5f7fb }
+    [hidden] { display: none !important }
+    #splash { position: fixed; inset: 0; height: 100vh; height: 100dvh; z-index: 10000;
+      background: #0c1017; display: grid; place-items: center; overflow: hidden; isolation: isolate }
+    #splash img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+      object-position: 50% 50%; background: #0c1017 }
+    #splash .splash-brand { color: #e4f873; font: 900 clamp(2.3rem, 9vw, 4.7rem)/1 system-ui;
+      letter-spacing: -.08em; font-style: italic }
+    #splash small { position: absolute; bottom: max(1.2rem, env(safe-area-inset-bottom));
+      left: max(1rem, env(safe-area-inset-left)); color: #f5f7fb; background: #0c1017;
+      padding: .45rem .7rem; font: 600 .75rem/1 system-ui; letter-spacing: .08em }
+    @media (prefers-reduced-motion: no-preference) {
+      #splash.hide-splash { opacity: 0; transition: opacity .18s ease; pointer-events: none }
+    }
+  </style>
+  <link rel="stylesheet" href="{{ asset('store.css') }}">
+  <script defer src="{{ asset('splash.js') }}"></script>
+  <script async src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script defer src="{{ asset('store.js') }}"></script>
+  <script defer src="{{ asset('store-admin.js') }}"></script>
+</head>
+<body data-telegram="{{ 'enabled' if telegram_enabled else 'paused' }}">
+  <div id="splash" role="status" aria-label="Loading Fire Arena">
+    <strong class="splash-brand">FIRE ARENA</strong>
+    <img src="{{ asset('65443.png') }}" alt="" decoding="async" fetchpriority="high">
+    <small>CONNECTING TO FIRE ARENA</small>
+  </div>
+  <noscript><style>#splash { display:none }</style><p class="notice">Enable JavaScript to browse Fire Arena.</p></noscript>
+  <div class="site" id="site" inert>
+    <header class="topbar">
+      <a class="brand" href="#home" aria-label="Fire Arena home"><span class="logo" aria-hidden="true">A</span>
+        <span>FIRE<span class="accent">ARENA</span><small>FREE FIRE STORE</small></span>
+      </a>
+      <div class="top-actions">
+        <button id="admin-link" data-go="admin" class="plain-button" hidden>Admin</button>
+        <button class="balance" data-go="rewards" aria-label="Rewards balance">
+          <span class="points-icon" aria-hidden="true"></span><span id="top-points">—</span><span class="muted">pts</span>
+        </button>
+        <button id="top-avatar" data-go="profile" class="avatar" aria-label="Profile">FA</button>
+      </div>
+    </header>
+    <main id="content" tabindex="-1">
+      <aside id="notice" class="notice" hidden aria-live="polite"></aside>
+      <section id="view-home" aria-label="Home">
+        <div class="hero">
+          <div class="hero-copy">
+            <p class="overline"><span></span> FREE FIRE TOP-UPS</p>
+            <h1>Power up<br>your play<span>.</span></h1>
+            <p>Diamonds, memberships and profile likes in one store.</p>
+            <button class="primary" data-go="store">Browse store <span aria-hidden="true">↗</span></button>
+          </div>
+        </div>
+        <div class="section-title">
+          <div><p class="overline">SHOP BY CATEGORY</p><h2>The top-up store</h2></div>
+        </div>
+        <div id="home-categories" class="category-grid" aria-label="Product categories"></div>
+        <div id="promotion-window" hidden>
+          <div class="section-title"><h2>Promotions</h2></div>
+          <div id="promotions" class="promotions"></div>
+        </div>
+        <div class="section-title">
+          <div><p class="overline">PROFILE BOOST</p><h2>Likes packages</h2></div>
+          <button class="text-button" data-go="store" data-category="likes">View all <span aria-hidden="true">↗</span></button>
+        </div>
+        <div id="featured" class="product-grid" aria-live="polite"></div>
+        <div class="home-shortcuts">
+          <button data-go="free" class="shortcut"><strong>Free likes</strong><span>Daily requests</span><b aria-hidden="true">↗</b></button>
+          <button data-go="rewards" class="shortcut"><strong>Rewards</strong><span>Points and tasks</span><b aria-hidden="true">↗</b></button>
+          <button data-go="profile" class="shortcut"><strong>Referrals</strong><span>Invite a player</span><b aria-hidden="true">↗</b></button>
+        </div>
+        <div class="section-title"><h2>Recent orders</h2><button class="text-button" data-go="orders">Order history ↗</button></div>
+        <div id="recent-orders" class="line-list"></div>
+      </section>
+      <section id="view-store" aria-label="Store" hidden>
+        <div class="page-heading"><h1>Store</h1><p>Choose a Free Fire package and region.</p></div>
+        <div id="store-filters" class="filters" aria-label="Filter products"></div>
+        <div id="store-products" class="product-grid"></div>
+        <button data-go="free" class="shortcut store-free"><strong>Free likes request</strong><span>Check your daily quota</span><b aria-hidden="true">↗</b></button>
+      </section>
+      <section id="view-free" aria-label="Free likes" hidden>
+        <div class="page-heading"><h1>Free likes</h1><p>Your daily quota resets at 00:00 UTC.</p></div>
+        <div class="split">
+          <div class="panel"><div class="metric-label">Requests remaining</div><strong class="metric" id="free-quota">—</strong></div>
+          <div class="panel"><div class="metric-label">Likes provider</div><strong id="free-availability">Checking…</strong></div>
+        </div>
+        <form id="free-form" class="form panel">
+          <label>Free Fire UID <input name="uid" type="text" required inputmode="numeric" pattern="[0-9]{5,20}" maxlength="20" placeholder="Enter your Free Fire UID" autocomplete="off"></label>
+          <label>Region <select id="free-regions" name="region" required></select></label>
+          <button id="free-submit" class="primary" type="submit" disabled>Review free request</button>
+          <div id="free-result" class="line-list" aria-live="polite"></div>
+        </form>
+        <div class="section-title"><h2>Request history</h2></div>
+        <div id="likes-history" class="line-list"></div>
+      </section>
+      <section id="view-rewards" aria-label="Rewards" hidden>
+        <div class="page-heading"><h1>Rewards</h1><p>Earn points through verified activity and redeem them for diamonds.</p></div>
+        <div id="reward-content"></div>
+      </section>
+      <section id="view-orders" aria-label="Orders" hidden>
+        <div class="page-heading"><h1>Orders</h1><p>Track payments, supplier delivery and redemptions.</p></div>
+        <div id="orders-content" class="line-list"></div>
+      </section>
+      <section id="view-profile" aria-label="Profile" hidden>
+        <div class="page-heading"><h1>Profile</h1></div>
+        <div id="profile-content"></div>
+        <div class="section-title"><h2>Help and account</h2></div>
+        <div class="line-list">
+          <a class="line link-row" id="support" href="#orders">Order support <span aria-hidden="true">↗</span></a>
+          <a class="line link-row" href="/app/terms">Store terms and refunds <span aria-hidden="true">↗</span></a>
+          <a class="line link-row" href="/app/community">Community XP and activity archive <span aria-hidden="true">↗</span></a>
+        </div>
+      </section>
+      <section id="view-admin" aria-label="Administration" hidden>
+        <div class="page-heading"><h1>Store administration</h1><p>Manage the catalog, orders, rewards and free likes.</p></div>
+        <div id="admin-content"></div>
+      </section>
+    </main>
+    <nav class="dock" aria-label="Main navigation">
+      <button data-go="home" aria-current="page"><span class="nav-icon nav-home" aria-hidden="true"></span>Home</button>
+      <button data-go="store"><span class="nav-icon nav-store" aria-hidden="true"></span>Store</button>
+      <button data-go="rewards"><span class="nav-icon nav-rewards" aria-hidden="true"></span>Rewards</button>
+      <button data-go="orders"><span class="nav-icon nav-orders" aria-hidden="true"></span>Orders</button>
+      <button data-go="profile"><span class="nav-icon nav-profile" aria-hidden="true"></span>Profile</button>
+    </nav>
+  </div>
+  <dialog id="sheet" aria-labelledby="sheet-title">
+    <div class="sheet-head"><h2 id="sheet-title"></h2><button id="close-sheet" type="button" aria-label="Close">×</button></div>
+    <div id="sheet-body"></div>
+  </dialog>
+  <a id="telegram-entry" href="https://t.me/{{ bot_username or 'VeyraFreeFireDemoBot' }}" hidden>Open bot in Telegram</a>
+</body>
+</html>

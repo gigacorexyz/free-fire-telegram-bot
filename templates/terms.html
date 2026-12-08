@@ -1,0 +1,24 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Store terms · Fire Arena</title>
+  <link rel="stylesheet" href="{{ asset('store.css') }}">
+</head>
+<body>
+  <main class="terms">
+    <a href="/app" class="secondary">Back to Fire Arena</a>
+    <h1>Store terms and refunds</h1>
+    <p>Check your Free Fire UID, region, package and Stars total before paying. Free likes requests are separate and carry no charge. Telegram purchases use Stars. BDT prices are catalog references.</p>
+    <h2>Delivery</h2>
+    <p>Orders enter the supplier queue after payment is verified. Check Orders for the current status. A membership's activation and expiry appear once the supplier confirms them.</p>
+    <h2>Refunds and questions</h2>
+    <p>Keep your order ID when requesting help. For a verified payment the supplier could not fulfill, support reviews the order and can issue a refund through Telegram. Failed diamond redemptions follow the current point-return policy.</p>
+    {% if support %}<p><a class="primary" href="{{ support }}" rel="noopener noreferrer">Contact store support</a></p>{% endif %}
+    <h2>Account data</h2>
+    <p>Fire Arena uses your Telegram ID and profile name to identify your account. It stores the Free Fire UID and region you submit, order and reward history, and any proof images you choose to provide. Support can review proof images when processing a task or a delivery.</p>
+  </main>
+</body>
+</html>
