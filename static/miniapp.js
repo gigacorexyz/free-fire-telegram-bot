@@ -23,9 +23,8 @@
     return data;
   }
 
-  function showAuth(message) {
-    document.body.classList.remove("is-loading");
-    $("loading-state").classList.add("hidden");
+  async function showAuth(message) {
+    await finishSplash();
     $("auth-state").classList.remove("hidden");
     $("auth-state").querySelector("p").textContent = message;
     document.querySelectorAll("main > section").forEach(el => el.classList.add("hidden"));
@@ -436,6 +435,22 @@
     }
   }
 
+  const splashStartedAt = Date.now();
+  async function finishSplash() {
+    const image = $("loading-state").querySelector("img");
+    if (image && !image.complete) {
+      await Promise.race([
+        new Promise(resolve => image.addEventListener("load", resolve, {once:true})),
+        new Promise(resolve => image.addEventListener("error", resolve, {once:true})),
+        new Promise(resolve => setTimeout(resolve, 2500))
+      ]);
+    }
+    const remaining = Math.max(0, 1800 - (Date.now() - splashStartedAt));
+    if (remaining) await new Promise(resolve => setTimeout(resolve, remaining));
+    document.body.classList.remove("is-loading");
+    $("loading-state").classList.add("hidden");
+  }
+
   async function boot() {
     if (!tg || !initData) {
       showAuth("Open this Mini App from the Free Fire bot chat in Telegram. Direct browser access is not authenticated.");
@@ -446,8 +461,7 @@
       updateDashboard(user);
       loadReferralInfo();
       if (user.is_admin) $("admin-nav").classList.remove("hidden");
-      document.body.classList.remove("is-loading");
-      $("loading-state").classList.add("hidden");
+      await finishSplash();
       $("home-view").classList.remove("hidden");
       renderHistory(user.recent_requests || []);
       if (tg && tg.MainButton) tg.MainButton.hide();
