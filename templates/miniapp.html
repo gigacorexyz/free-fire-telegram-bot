@@ -70,6 +70,25 @@
       <section class="panel hidden" id="admin-view">
         <div class="panel-heading"><div><div class="eyebrow">CONTROL ROOM / ADMIN ONLY</div><h2>ADMIN CONTROL CENTER</h2></div><span class="panel-number">05</span></div>
         <div class="admin-stats" id="admin-stats"><div class="empty-state">Loading admin analytics…</div></div>
+        <div class="admin-tools">
+          <div class="admin-tool-card">
+            <div class="eyebrow">SERVICE CONTROL</div><h3>MAINTENANCE MODE</h3>
+            <p class="panel-description">Temporarily block normal user requests. Admin access remains available.</p>
+            <button id="maintenance-toggle" type="button">LOADING STATUS…</button>
+          </div>
+          <div class="admin-tool-card">
+            <div class="eyebrow">COMMUNITY MANAGEMENT</div><h3>BROADCAST MESSAGE</h3>
+            <textarea id="broadcast-message" maxlength="3500" rows="4" placeholder="Write an announcement for your users…"></textarea>
+            <button id="broadcast-preview" type="button">PREVIEW AUDIENCE</button>
+            <div id="broadcast-preview-result" class="profile-note hidden"></div>
+            <button id="broadcast-send" type="button" disabled>SEND CONFIRMED BROADCAST</button>
+            <div id="broadcast-jobs" class="history-list"></div>
+          </div>
+          <div class="admin-tool-card">
+            <div class="eyebrow">SEVEN-DAY OVERVIEW</div><h3>ADVANCED ANALYTICS</h3>
+            <div id="advanced-analytics" class="profile-note">Loading analytics…</div>
+          </div>
+        </div>
         <div class="admin-search">
           <label for="admin-search-input">FIND PLAYER</label>
           <div class="input-wrap"><input id="admin-search-input" type="search" autocomplete="off" placeholder="Telegram ID, username or name"><button id="admin-search-btn" type="button">SEARCH</button></div>
