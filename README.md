@@ -1,0 +1,90 @@
+# Free Fire Telegram Demo Bot
+
+A Telegram request bot with a Flask admin dashboard, PostgreSQL persistence, daily usage limits, channel-membership checks, and Render deployment configuration.
+
+## Important: MOCK mode only
+
+This project intentionally uses a local mock provider. It creates clearly labelled demo responses and **does not contact Free Fire, change game accounts, or deliver real likes**. Do not present simulated numbers as real game results. A real provider should only be integrated if you have explicit authorization and an API contract permitting the operation.
+
+## Features
+
+- `/start`, `/help`, `/like REGION UID`, `/remain`
+- Optional required-channel membership verification
+- One daily request per user by default (UTC day)
+- Atomic daily quota reservation (PostgreSQL/SQLite)
+- User ban/unban and per-user daily limits
+- Admin commands: `/admin`, `/stats`, `/ban`, `/unban`, `/setlimit`
+- Password-protected web dashboard with user management and recent demo requests
+- Telegram webhook endpoint with secret-token validation
+- PostgreSQL in production; SQLite fallback for local testing
+- Render Blueprint configuration and health endpoint
+
+## Deploy to Render
+
+1. Create a Telegram bot with **@BotFather** and copy its token.
+2. Push this project to GitHub. Do not commit `.env` or real credentials.
+3. In Render, choose **New → Blueprint**, connect this repository, and apply `render.yaml`.
+4. In the web service Environment settings, set:
+   - `BOT_TOKEN`: your BotFather token
+   - `APP_URL`: the exact public Render service URL, e.g. `https://your-service.onrender.com`
+   - `ADMIN_IDS`: your numeric Telegram user ID(s), comma-separated
+   - `DASHBOARD_PASSWORD`: a long unique password
+5. Render generates `WEBHOOK_SECRET` and `SECRET_KEY`. The Blueprint also provisions PostgreSQL and sets `DATABASE_URL`.
+6. Wait for deploy. Open `https://your-service.onrender.com/health`; it should return `{"status":"healthy","mode":"MOCK"}`.
+7. Open `/dashboard/login` on your Render URL and sign in with `DASHBOARD_USERNAME` (default `admin`) and your dashboard password.
+8. Send `/start` to your Telegram bot, then `/like BD 123456789` to test the mock flow.
+
+Render free services may sleep when idle, and free database availability, retention, and limits can change. Check current Render plan details before relying on free-tier persistence or uptime.
+
+## Local run (PC or Termux)
+
+Requires Python 3.11+.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+```
+
+Edit `.env` with your own credentials. This starter uses webhook mode and expects a public `APP_URL`; for local development, expose the app through a secure tunnel. Do not run polling and webhook simultaneously for the same bot token.
+
+```bash
+set -a
+. ./.env
+set +a
+python main.py
+```
+
+## Telegram setup notes
+
+- Add the bot as an administrator in each required channel if membership checks are enabled; it needs permission to read membership.
+- `REQUIRED_CHANNELS` accepts comma-separated public channel usernames such as `@my_channel`.
+- `ADMIN_IDS` must contain numeric Telegram user IDs, not usernames.
+- Use `/admin` in Telegram to view admin commands.
+- `/setlimit USER_ID default` restores the global limit; `/setlimit USER_ID 0` disables requests for that user.
+
+## Security checklist
+
+- Never share or commit the bot token, dashboard password, database URL, or secret keys.
+- Use HTTPS and a strong dashboard password.
+- Restrict dashboard access at the hosting/network layer if stronger access control is required.
+- Keep Render environment variables private and rotate the bot token if it leaks.
+- The dashboard uses cookie sessions; set a strong `SECRET_KEY`.
+- This starter does not include CSRF tokens or multi-factor authentication. Add them before exposing the dashboard to a high-risk production environment.
+- The dashboard currently has one shared operator login. Keep it private.
+
+## Project layout
+
+```text
+main.py
+templates/
+  login.html
+  dashboard.html
+static/
+  style.css
+requirements.txt
+render.yaml
+.env.example
+README.md
+```
