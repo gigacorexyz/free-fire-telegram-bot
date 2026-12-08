@@ -228,11 +228,81 @@
     });
   }
 
+  let broadcastPreviewText = null;
+  let broadcastAudience = 0;
+
+  async function loadStageFourAdmin() {
+    const overview = await api("/api/admin/overview");
+    const maintenance = $("maintenance-toggle");
+    maintenance.textContent = overview.maintenance ? "TURN MAINTENANCE OFF" : "TURN MAINTENANCE ON";
+    maintenance.dataset.enabled = overview.maintenance ? "true" : "false";
+    const analytics = await api("/api/admin/analytics");
+    const target = $("advanced-analytics");
+    target.replaceChildren();
+    const summary = document.createElement("p");
+    summary.textContent = "Total tracked referrals: " + analytics.referrals;
+    target.append(summary);
+    (analytics.daily_requests || []).forEach(day => {
+      const line = document.createElement("div");
+      line.textContent = day.date + " — " + day.requests + " demo requests";
+      target.append(line);
+    });
+    const broadcasts = await api("/api/admin/broadcast");
+    const jobs = $("broadcast-jobs");
+    jobs.replaceChildren();
+    (broadcasts.jobs || []).forEach(job => {
+      const line = document.createElement("div");
+      line.className = "history-item";
+      line.textContent = "#" + job.id + " · " + job.status.toUpperCase() + " · " + job.sent + "/" + job.total + " sent · " + job.failed + " failed";
+      jobs.append(line);
+    });
+  }
+
   async function loadAdminOverview() {
     const data = await api("/api/admin/overview");
     renderAdminStats(data.stats);
     renderAdminRecent(data.recent || []);
+    await loadStageFourAdmin();
   }
+
+  $("maintenance-toggle").addEventListener("click", async () => {
+    try {
+      const enabled = $("maintenance-toggle").dataset.enabled !== "true";
+      const result = await api("/api/admin/maintenance", {method:"POST", body:JSON.stringify({enabled})});
+      $("maintenance-toggle").dataset.enabled = result.maintenance ? "true" : "false";
+      $("maintenance-toggle").textContent = result.maintenance ? "TURN MAINTENANCE OFF" : "TURN MAINTENANCE ON";
+      showAdminMessage(result.maintenance ? "Maintenance mode enabled. Admins retain access." : "Maintenance mode disabled.");
+    } catch (error) { showAdminMessage(error.message, true); }
+  });
+
+  $("broadcast-preview").addEventListener("click", async () => {
+    try {
+      const message = $("broadcast-message").value.trim();
+      const result = await api("/api/admin/broadcast", {method:"POST", body:JSON.stringify({action:"preview",message})});
+      broadcastPreviewText = message;
+      broadcastAudience = result.audience;
+      $("broadcast-preview-result").textContent = "Preview ready: this message will be sent to " + result.audience + " non-banned users. Sending cannot be undone.";
+      $("broadcast-preview-result").classList.remove("hidden");
+      $("broadcast-send").disabled = false;
+    } catch (error) { showAdminMessage(error.message, true); }
+  });
+
+  $("broadcast-send").addEventListener("click", async () => {
+    const message = $("broadcast-message").value.trim();
+    if (!broadcastPreviewText || message !== broadcastPreviewText) {
+      showAdminMessage("Create a new preview after editing the message.", true);
+      $("broadcast-send").disabled = true;
+      return;
+    }
+    if (!window.confirm("Send this message to " + broadcastAudience + " users? This cannot be undone.")) return;
+    try {
+      const result = await api("/api/admin/broadcast", {method:"POST", body:JSON.stringify({action:"send",confirm:true,message})});
+      showAdminMessage("Broadcast queued as job #" + result.job_id + ". Delivery progress will appear below.");
+      broadcastPreviewText = null;
+      $("broadcast-send").disabled = true;
+      await loadStageFourAdmin();
+    } catch (error) { showAdminMessage(error.message, true); }
+  });
 
   function renderAdminUsers(items) {
     const target = $("admin-user-list");
