@@ -556,6 +556,7 @@
       if (user.is_admin) $("admin-nav").classList.remove("hidden");
       await finishSplash();
       $("home-view").classList.remove("hidden");
+      if (user.is_admin && location.pathname === "/app/community/management") $("admin-nav").click();
       renderHistory(user.recent_requests || []);
       if (tg && tg.MainButton) tg.MainButton.hide();
     } catch (error) {

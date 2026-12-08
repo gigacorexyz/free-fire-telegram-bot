@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0c1017">
-  <title>Fire Arena · Free Fire Store</title>
+  <title>{{ 'Community · Fire Arena' if start_view == 'community' else 'Fire Arena · Free Fire Store' }}</title>
   <link rel="preload" as="image" href="{{ asset('65443.png') }}" fetchpriority="high">
   <style>
     :root { background: #0c1017; color: #f5f7fb }
@@ -29,7 +29,7 @@
   <script defer src="{{ asset('store.js') }}"></script>
   <script defer src="{{ asset('store-admin.js') }}"></script>
 </head>
-<body data-telegram="{{ 'enabled' if telegram_enabled else 'paused' }}">
+<body data-start-view="{{ start_view }}">
   <div id="splash" role="status" aria-label="Loading Fire Arena">
     <strong class="splash-brand">FIRE ARENA</strong>
     <img src="{{ asset('65443.png') }}" alt="" decoding="async" fetchpriority="high">
@@ -38,7 +38,7 @@
   <noscript><style>#splash { display:none }</style><p class="notice">Enable JavaScript to browse Fire Arena.</p></noscript>
   <div class="site" id="site" inert>
     <header class="topbar">
-      <a class="brand" href="#home" aria-label="Fire Arena home"><span class="logo" aria-hidden="true">A</span>
+      <a class="brand" href="/app" data-go="home" aria-label="Fire Arena home"><span class="logo" aria-hidden="true">A</span>
         <span>FIRE<span class="accent">ARENA</span><small>FREE FIRE STORE</small></span>
       </a>
       <div class="top-actions">
@@ -51,7 +51,7 @@
     </header>
     <main id="content" tabindex="-1">
       <aside id="notice" class="notice" hidden aria-live="polite"></aside>
-      <section id="view-home" aria-label="Home">
+      <section id="view-home" aria-label="Home"{% if start_view != 'home' %} hidden{% endif %}>
         <div class="hero">
           <div class="hero-copy">
             <p class="overline"><span></span> FREE FIRE TOP-UPS</p>
@@ -117,8 +117,13 @@
         <div class="line-list">
           <a class="line link-row" id="support" href="#orders">Order support <span aria-hidden="true">↗</span></a>
           <a class="line link-row" href="/app/terms">Store terms and refunds <span aria-hidden="true">↗</span></a>
-          <a class="line link-row" href="/app/community">Community XP and activity archive <span aria-hidden="true">↗</span></a>
+          <a class="line link-row" href="/app/community" data-go="community">Community XP and activity archive <span aria-hidden="true">↗</span></a>
         </div>
+      </section>
+      <section id="view-community" aria-label="Community"{% if start_view != 'community' %} hidden{% endif %}>
+        <div class="page-heading"><h1>Community</h1><p>Check in for XP, see your achievements and revisit your likes activity.</p></div>
+        <div id="community-content" aria-live="polite"></div>
+        <button class="text-button" data-go="profile">Back to profile</button>
       </section>
       <section id="view-admin" aria-label="Administration" hidden>
         <div class="page-heading"><h1>Store administration</h1><p>Manage the catalog, orders, rewards and free likes.</p></div>

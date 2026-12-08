@@ -32,6 +32,8 @@ log = logging.getLogger("free-fire-bot")
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 if not BOT_TOKEN:
     raise RuntimeError("BOT_TOKEN is required. Set it in Render Environment Variables.")
+bot_id_text = BOT_TOKEN.partition(":")[0]
+BOT_WEBAPP_ID = int(bot_id_text) if re.fullmatch(r"[1-9][0-9]{0,15}", bot_id_text) else None
 
 APP_URL = os.getenv("APP_URL", "").strip().rstrip("/")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
@@ -138,6 +140,8 @@ def configured_channels():
 
 
 def channel_member(channel, user_id):
+    if not TELEGRAM_ENABLED:
+        return False
     try:
         member = bot.get_chat_member(channel, user_id)
         return member.status in {"member", "administrator", "creator"} or (
@@ -410,9 +414,11 @@ def setlimit_cmd(message):
 def miniapp_user():
     if "current_miniapp_user" in g:
         return g.current_miniapp_user
-    if not TELEGRAM_ENABLED:
-        return None
-    auth = validate_init_data(request.headers.get("X-Telegram-Init-Data", ""), BOT_TOKEN)
+    auth = validate_init_data(
+        request.headers.get("X-Telegram-Init-Data", ""),
+        token=BOT_TOKEN if TELEGRAM_ENABLED else None,
+        bot_id=BOT_WEBAPP_ID,
+    )
     if not auth:
         return None
     info, invite = auth
@@ -489,14 +495,19 @@ def support_link():
     return f"https://t.me/{username}" if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", username) else None
 
 
-@app.route("/app")
+@app.get("/app")
 def mini_app():
-    return render_template("store.html", telegram_enabled=TELEGRAM_ENABLED, bot_username=bot_username())
+    return render_template("store.html", start_view="home", bot_username=bot_username())
 
 
-@app.route("/app/community")
+@app.get("/app/community")
 def community_app():
-    return render_template("miniapp.html", app_title="Fire Arena · Community")
+    return render_template("store.html", start_view="community", bot_username=bot_username())
+
+
+@app.get("/app/community/management")
+def community_management():
+    return render_template("miniapp.html", app_title="Fire Arena · Community Management")
 
 
 @app.get("/app/terms")
@@ -508,15 +519,16 @@ def store_terms():
 def api_me():
     user = miniapp_user()
     if not user:
-        if not TELEGRAM_ENABLED:
-            return jsonify(error="Telegram sign-in is temporarily paused."), 503
-        return jsonify(error="Open the Mini App inside Telegram to sign in."), 401
+        return jsonify(error="Open Fire Arena from the bot in an up-to-date Telegram app to sign in."), 401
     if user.is_banned:
         return jsonify(error="Your account is disabled."), 403
     if not check_membership(user.id):
-        channels = configured_channels()
-        return jsonify(error="Join the required Telegram channels before using the app.",
-                       membership_required=True, channels=channels), 403
+        if not TELEGRAM_ENABLED:
+            if not is_admin(user.id):
+                return jsonify(error="Telegram channel verification is temporarily unavailable."), 503
+        else:
+            return jsonify(error="Join the required Telegram channels before using the app.",
+                           membership_required=True, channels=configured_channels()), 403
     payload = miniapp_user_payload(user)
     payload["recent_requests"] = like_history(user.id, 5)
     return jsonify(payload)
@@ -585,7 +597,7 @@ def daily_mission_state(user, today):
         func.date(Referral.created_at) == today
     ).count()
     definitions = [
-        {"key": "daily_request", "title": "Arena Activity", "description": "Complete one demo request today.", "progress": min(request_count, 1), "target": 1, "coins": 20, "xp": 15},
+        {"key": "daily_request", "title": "Arena Activity", "description": "Complete one free likes request today.", "progress": min(request_count, 1), "target": 1, "coins": 20, "xp": 15},
         {"key": "daily_invite", "title": "Bring a Friend", "description": "Refer one new Telegram user today.", "progress": min(referral_count, 1), "target": 1, "coins": 40, "xp": 25},
     ]
     for item in definitions:
@@ -615,8 +627,8 @@ def api_rewards():
         claims = RewardClaim.query.filter_by(user_id=user.id).count()
         streak_badge = wallet.current_streak >= 7
         achievements = [
-            {"key": "first_request", "title": "First Drop", "description": "Complete your first demo request.", "unlocked": total_requests >= 1},
-            {"key": "five_requests", "title": "Arena Regular", "description": "Complete five demo requests.", "unlocked": total_requests >= 5},
+            {"key": "first_request", "title": "First Drop", "description": "Complete your first likes request.", "unlocked": total_requests >= 1},
+            {"key": "five_requests", "title": "Arena Regular", "description": "Complete five likes requests.", "unlocked": total_requests >= 5},
             {"key": "five_referrals", "title": "Squad Builder", "description": "Refer five new players.", "unlocked": referrals >= 5},
             {"key": "week_streak", "title": "Seven-Day Streak", "description": "Reach a seven-day check-in streak.", "unlocked": streak_badge},
         ]
@@ -874,6 +886,8 @@ def api_admin_broadcast():
         preview_token = hmac.new(SECRET_KEY.encode("utf-8"), f"{admin.id}:{audience}:{message_digest}".encode("utf-8"), hashlib.sha256).hexdigest()
         if action == "preview":
             return jsonify({"preview": True, "audience": audience, "message": message_text, "preview_token": preview_token})
+        if not TELEGRAM_ENABLED:
+            return jsonify(error="Telegram broadcasts are paused until the bot token is replaced."), 503
         if action != "send" or body.get("confirm") is not True or not hmac.compare_digest(str(body.get("preview_token", "")), preview_token):
             return jsonify({"error": "Create a fresh preview and confirm that exact message and audience."}), 400
         if BroadcastJob.query.filter(BroadcastJob.status.in_(["queued", "running"])).first():
@@ -971,7 +985,8 @@ def health():
     try:
         db.session.execute(db.text("SELECT 1"))
         return jsonify(status="healthy", database=db.engine.dialect.name,
-                       telegram_auth="enabled" if TELEGRAM_ENABLED else "paused"), 200
+                       telegram_auth="enabled" if BOT_WEBAPP_ID or TELEGRAM_ENABLED else "unconfigured",
+                       telegram_bot="enabled" if TELEGRAM_ENABLED and BOT_MODE == "webhook" else "paused"), 200
     except Exception as error:
         log.error("Database health check failed (%s)", type(error).__name__)
         return jsonify(status="unhealthy"), 503

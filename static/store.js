@@ -2,8 +2,8 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const views = new Set(["home", "store", "free", "rewards", "orders", "profile", "admin"]);
-  const state = { catalog: null, user: null, tg: null, category: "all", view: "home" };
+  const views = new Set(["home", "store", "free", "rewards", "orders", "profile", "community", "admin"]);
+  const state = { catalog: null, user: null, tg: null, initData: "", category: "all", view: document.body.dataset.startView };
   const labels = {
     awaiting_payment: "Awaiting payment", pending: "Pending", paid: "Payment verified",
     points: "Points reserved", refund_pending: "Refund pending", refunded: "Refunded",
@@ -115,7 +115,7 @@
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
-      const headers = { "X-Telegram-Init-Data": state.tg?.initData || "", ...rest.headers };
+      const headers = { "X-Telegram-Init-Data": state.initData, ...rest.headers };
       if (body && !(body instanceof FormData)) headers["Content-Type"] = "application/json";
       const response = await fetch(path, {
         ...rest, headers, signal: controller.signal, cache: "no-store",
@@ -163,9 +163,6 @@
   }
 
   function signInPrompt() {
-    if (document.body.dataset.telegram === "paused") {
-      return empty("Telegram sign-in is temporarily paused.");
-    }
     return el("div", "panel", el("p", "empty", "Open Fire Arena from the Telegram bot to continue."),
       link("Open the Telegram bot", $("telegram-entry").href));
   }
@@ -536,6 +533,55 @@
         referrals.link ? link(referrals.link, referrals.link, "link-row") : null, output));
   }
 
+  async function loadCommunity() {
+    const panel = $("community-content");
+    if (!state.user) {
+      panel.replaceChildren(signInPrompt());
+      return;
+    }
+    const [rewards, history, leaderboard] = await Promise.all([
+      api("/api/rewards"), api("/api/history"), api("/api/leaderboard"),
+    ]);
+    const { wallet, checkin, missions, achievements } = rewards;
+    const summary = el("div", "split", ...[
+      ["Community coins", wallet.coins], ["XP", wallet.xp],
+      ["Level", wallet.level], ["Day streak", wallet.current_streak],
+    ].map(([label, value]) => el("div", "panel", el("p", "metric-label", label), el("strong", "metric", String(value)))));
+    const status = el("p", "field-error");
+    const claim = (path, payload) => (button) => run(button, async () => {
+      await post(path, payload);
+      await loadCommunity();
+    }, status);
+    const checkinPanel = el("div", "panel form", el("h3", "", "Daily check-in"),
+      btn(checkin.available ? "Claim today's check-in" : "Claimed today",
+        claim("/api/rewards/checkin", {}), "primary", !checkin.available || state.user.maintenance), status);
+    const missionRows = missions.map((mission) => line(mission.title,
+      mission.description + " " + mission.progress + "/" + mission.target,
+      mission.can_claim ? btn("Claim XP", claim("/api/rewards/claim", { mission_key: mission.key }),
+        "secondary", state.user.maintenance)
+        : badge(mission.claimed ? "approved" : "pending", mission.claimed ? "Claimed" : "In progress")));
+    const archive = history.items.map((item) => line(item.region + " · " + item.uid,
+      (item.player_name || item.message) + " · " + when(item.created_at), badge(item.status)));
+    const ranking = leaderboard.items.map((item) =>
+      line("#" + item.rank + " " + item.name + (item.is_you ? " (you)" : ""), item.requests + " requests"));
+    panel.replaceChildren(
+      summary, el("p", "empty", "Community coins and XP are separate from redeemable points."),
+      checkinPanel, title("Daily missions"), el("div", "line-list", ...missionRows),
+      title("Achievements"), el("div", "line-list", ...achievements.map((item) => line(item.title,
+        item.description, badge(item.unlocked ? "approved" : "unavailable", item.unlocked ? "Unlocked" : "Locked")))),
+      title("Activity archive"), el("div", "line-list", ...(archive.length ? archive : [empty("No likes requests yet.")])),
+      title("Leaderboard"), el("div", "line-list", ...(ranking.length ? ranking : [empty("No ranked activity yet.")])));
+  }
+
+  function viewFromLocation() {
+    const view = location.hash.slice(1);
+    return views.has(view) ? view : document.body.dataset.startView;
+  }
+
+  function launchData() {
+    return new URLSearchParams(location.hash.slice(1)).get("tgWebAppData");
+  }
+
   async function go(view, category) {
     if (!views.has(view) || (view === "admin" && !state.user?.is_admin)) view = "home";
     if (category) state.category = category;
@@ -546,10 +592,10 @@
       if (button.dataset.go === view) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
-    if (!location.hash.includes("tgWebAppData") && location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
+    if (!launchData() && location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
     if (changed) { window.scrollTo(0, 0); $("content").focus({ preventScroll: true }); }
     const render = { home: loadOrders, free: loadFree, store: storeProducts, orders: loadOrders, rewards: loadRewards,
-      profile: loadProfile, admin: () => window.ArenaAdmin?.render() }[view];
+      profile: loadProfile, community: loadCommunity, admin: () => window.ArenaAdmin?.render() }[view];
     try {
       await render?.();
     } catch (error) {
@@ -557,9 +603,16 @@
     }
   }
 
-  document.querySelectorAll("[data-go]").forEach((button) =>
-    button.addEventListener("click", () => go(button.dataset.go, button.dataset.category)));
-  window.addEventListener("hashchange", () => go(location.hash.slice(1)));
+  document.querySelectorAll("[data-go]").forEach((control) => {
+    control.addEventListener("click", (event) => {
+      if (control instanceof HTMLAnchorElement) {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+      }
+      go(control.dataset.go, control.dataset.category);
+    });
+  });
+  window.addEventListener("hashchange", () => go(viewFromLocation()));
 
   function telegram() {
     const tg = window.Telegram?.WebApp;
@@ -573,10 +626,8 @@
 
   async function signIn() {
     state.tg = telegram();
-    if (!state.tg?.initData) {
-      if (document.body.dataset.telegram === "paused") setNotice("Telegram sign-in is temporarily paused. You can browse the catalog.");
-      return;
-    }
+    state.initData = state.tg?.initData || launchData() || "";
+    if (!state.initData) return;
     try {
       showUser(await api("/api/me", { timeout: 5000 }));
       if (state.user.maintenance) setNotice("Maintenance is active. New requests and purchases are paused.");
@@ -620,7 +671,7 @@
       renderCatalog();
     }
     document.dispatchEvent(new Event("arena:ready"));
-    await go(location.hash.slice(1) || "home");
+    await go(viewFromLocation());
     if (state.user) api("/api/store/rewards").then((data) => { $("top-points").textContent = data.balance; }).catch(() => {});
   }
 

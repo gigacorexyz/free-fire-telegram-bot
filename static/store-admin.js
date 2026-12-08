@@ -409,7 +409,14 @@
       button.setAttribute("aria-pressed", String(currentTab === key));
       nav.append(button);
     }
-    nav.append(link("Community admin", "/app/community", "text-button"));
+    const management = link("Community admin", "/app/community/management", "text-button");
+    management.addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (!new URLSearchParams(location.hash.slice(1)).has("tgWebAppData")) return;
+      event.preventDefault();
+      location.assign(management.href + location.hash);
+    });
+    nav.append(management);
     const target = el("div");
     $("admin-content").replaceChildren(nav, target);
     try {
