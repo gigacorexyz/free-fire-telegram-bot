@@ -462,6 +462,8 @@ def miniapp_user_payload(user):
         "total_requests": LikeRequest.query.filter_by(user_id=user.id).count(),
         "remaining_today": max(0, limit - used),
         "membership_required": bool(REQUIRED_CHANNELS),
+        "maintenance": maintenance_enabled() and not is_admin(user.id),
+        "referral_count": Referral.query.filter_by(referrer_user_id=user.id).count(),
     }
 
 
@@ -521,6 +523,8 @@ def api_like():
             return jsonify({"error": "Your account is disabled."}), 403
         if not check_membership(user.id):
             return jsonify({"error": "Join the required Telegram channel(s) first.", "membership_required": True}), 403
+        if maintenance_enabled() and not is_admin(user.id):
+            return jsonify({"error": "The service is temporarily under maintenance.", "maintenance": True}), 503
         body = request.get_json(silent=True) or {}
         region = str(body.get("region", "")).strip().upper()
         uid = str(body.get("uid", "")).strip()
@@ -652,6 +656,8 @@ def api_admin_overview():
                 "created_at": item.created_at.isoformat() if item.created_at else None,
             } for item in recent],
             "global_daily_limit": DAILY_LIMIT,
+            "maintenance": maintenance_enabled(),
+            "referrals": Referral.query.count(),
         })
 
 
