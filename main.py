@@ -957,6 +957,11 @@ def dashboard_limit(user_id):
 def initialize():
     with app.app_context():
         db.create_all()
+        interrupted = BroadcastJob.query.filter(BroadcastJob.status.in_(["queued", "running"])).all()
+        for job in interrupted:
+            job.status = "interrupted"
+        if interrupted:
+            db.session.commit()
     if APP_URL.startswith("https://"):
         try:
             bot.set_chat_menu_button(menu_button=types.MenuButtonWebApp(
