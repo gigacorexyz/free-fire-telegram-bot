@@ -314,7 +314,7 @@ def stats_cmd(message):
     with app.app_context():
         users = User.query.count()
         total = LikeRequest.query.count()
-        today = LikeRequest.query.filter(func.date(LikeRequest.created_at) == utc_today().isoformat()).count()
+        today = LikeRequest.query.filter(func.date(LikeRequest.created_at) == utc_today()).count()
         bot.reply_to(message, f"📊 Users: {users}\nDemo requests: {total}\nToday: {today}")
 
 
@@ -727,7 +727,7 @@ def dashboard():
     total_users = User.query.count()
     banned_users = User.query.filter_by(is_banned=True).count()
     total_requests = LikeRequest.query.count()
-    today_requests = LikeRequest.query.filter(func.date(LikeRequest.created_at) == utc_today().isoformat()).count()
+    today_requests = LikeRequest.query.filter(func.date(LikeRequest.created_at) == utc_today()).count()
     recent = LikeRequest.query.order_by(desc(LikeRequest.created_at)).limit(50).all()
     users = User.query.order_by(desc(User.created_at)).limit(100).all()
     return render_template(
