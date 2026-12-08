@@ -390,6 +390,33 @@
     }
   });
 
+  $("referral-copy").addEventListener("click", async () => {
+    const link = $("referral-copy").dataset.link;
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      $("referral-copy").textContent = "LINK COPIED";
+    } catch (_) {
+      $("referral-copy").textContent = link;
+    }
+  });
+
+  async function loadReferralInfo() {
+    try {
+      const data = await api("/api/referrals");
+      $("referral-count").textContent = "Successful referrals: " + data.count;
+      if (data.link) {
+        $("referral-copy").dataset.link = data.link;
+        $("referral-copy").textContent = "COPY INVITE LINK";
+        $("referral-copy").disabled = false;
+      } else {
+        $("referral-copy").textContent = "LINK UNAVAILABLE";
+      }
+    } catch (_) {
+      $("referral-copy").textContent = "LINK UNAVAILABLE";
+    }
+  }
+
   async function boot() {
     if (!tg || !initData) {
       showAuth("Open this Mini App from the Free Fire bot chat in Telegram. Direct browser access is not authenticated.");
@@ -398,6 +425,7 @@
     try {
       const user = await api("/api/me");
       updateDashboard(user);
+      loadReferralInfo();
       if (user.is_admin) $("admin-nav").classList.remove("hidden");
       $("loading-state").classList.add("hidden");
       $("home-view").classList.remove("hidden");
