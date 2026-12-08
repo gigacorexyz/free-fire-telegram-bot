@@ -122,11 +122,15 @@
     button.addEventListener("click", async () => {
       const view = button.dataset.view;
       document.querySelectorAll(".nav-item").forEach(item => item.classList.toggle("active", item === button));
-      ["home", "history", "leaderboard", "profile", "admin"].forEach(name => {
+      ["home", "rewards", "history", "leaderboard", "profile", "admin"].forEach(name => {
         const panel = $(name + "-view");
         if (panel) panel.classList.toggle("hidden", name !== view);
       });
       $("error-message").classList.add("hidden");
+      if (view === "rewards") {
+        try { await loadRewards(); }
+        catch (error) { showRewardsMessage(error.message, true); }
+      }
       if (view === "history") {
         try {
           const data = await api("/api/history");
@@ -196,6 +200,92 @@
     }
   });
 
+
+  function showRewardsMessage(message, isError = false) {
+    const target = $("rewards-message");
+    target.textContent = message;
+    target.classList.remove("hidden");
+    target.classList.toggle("is-error", isError);
+  }
+
+  function renderRewards(data) {
+    const wallet = data.wallet || {};
+    $("reward-coins").textContent = Number(wallet.coins || 0).toLocaleString();
+    $("reward-xp").textContent = Number(wallet.xp || 0).toLocaleString();
+    $("reward-level").textContent = wallet.level || 1;
+    $("reward-streak").textContent = wallet.current_streak || 0;
+    $("checkin-description").textContent = data.checkin && data.checkin.available
+      ? "Today's reward: 25+ virtual coins and 10 XP. Consecutive days increase the coin bonus."
+      : "Today's check-in has already been claimed. Come back after the next UTC day.";
+    $("checkin-button").disabled = !(data.checkin && data.checkin.available);
+    $("checkin-button").textContent = $("checkin-button").disabled ? "CHECK-IN CLAIMED" : "CLAIM DAILY CHECK-IN";
+
+    const missions = $("mission-list");
+    missions.replaceChildren();
+    (data.missions || []).forEach(mission => {
+      const card = document.createElement("article");
+      card.className = "reward-item";
+      const title = document.createElement("b");
+      title.textContent = mission.title;
+      const description = document.createElement("p");
+      description.textContent = mission.description + " (" + mission.progress + "/" + mission.target + ")";
+      const reward = document.createElement("small");
+      reward.textContent = "+" + mission.coins + " coins · +" + mission.xp + " XP";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.missionKey = mission.key;
+      button.textContent = mission.claimed ? "CLAIMED TODAY" : (mission.can_claim ? "CLAIM REWARD" : "IN PROGRESS");
+      button.disabled = !mission.can_claim;
+      card.append(title, description, reward, button);
+      missions.append(card);
+    });
+
+    const achievements = $("achievement-list");
+    achievements.replaceChildren();
+    (data.achievements || []).forEach(item => {
+      const card = document.createElement("article");
+      card.className = "reward-item achievement-item" + (item.unlocked ? " unlocked" : "");
+      const title = document.createElement("b");
+      title.textContent = (item.unlocked ? "🏅 " : "🔒 ") + item.title;
+      const description = document.createElement("p");
+      description.textContent = item.description;
+      const status = document.createElement("small");
+      status.textContent = item.unlocked ? "UNLOCKED" : "LOCKED";
+      card.append(title, description, status);
+      achievements.append(card);
+    });
+  }
+
+  async function loadRewards() {
+    const data = await api("/api/rewards");
+    renderRewards(data);
+  }
+
+  $("checkin-button").addEventListener("click", async () => {
+    $("checkin-button").disabled = true;
+    try {
+      const result = await api("/api/rewards/checkin", {method:"POST", body:JSON.stringify({})});
+      showRewardsMessage("Check-in claimed: +" + result.coins + " coins, +" + result.xp + " XP. Streak: " + result.streak + " day(s).");
+      await loadRewards();
+    } catch (error) {
+      showRewardsMessage(error.message, true);
+      await loadRewards().catch(() => {});
+    }
+  });
+
+  $("mission-list").addEventListener("click", async event => {
+    const button = event.target.closest("button[data-mission-key]");
+    if (!button) return;
+    button.disabled = true;
+    try {
+      const result = await api("/api/rewards/claim", {method:"POST", body:JSON.stringify({mission_key:button.dataset.missionKey})});
+      showRewardsMessage("Mission reward claimed: +" + result.coins + " coins and +" + result.xp + " XP.");
+      await loadRewards();
+    } catch (error) {
+      showRewardsMessage(error.message, true);
+      await loadRewards().catch(() => {});
+    }
+  });
 
   function showAdminMessage(message, isError = false) {
     const target = $("admin-message");
