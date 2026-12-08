@@ -301,6 +301,7 @@
       const result = await api("/api/admin/broadcast", {method:"POST", body:JSON.stringify({action:"send",confirm:true,message,preview_token:broadcastPreviewToken})});
       showAdminMessage("Broadcast queued as job #" + result.job_id + ". Delivery progress will appear below.");
       broadcastPreviewText = null;
+      broadcastPreviewToken = null;
       $("broadcast-send").disabled = true;
       await loadStageFourAdmin();
     } catch (error) { showAdminMessage(error.message, true); }
