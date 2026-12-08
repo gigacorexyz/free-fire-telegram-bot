@@ -399,7 +399,6 @@ def miniapp_user():
     db.session.commit()
     return user
 
-
 def miniapp_user_payload(user):
     usage = Usage.query.filter_by(user_id=user.id, usage_date=utc_today()).first()
     used = usage.count if usage else 0
@@ -564,7 +563,7 @@ def api_admin_overview():
         admin, error = require_miniapp_admin()
         if error:
             return error
-        today = utc_today().isoformat()
+        today = utc_today()
         total_users = User.query.count()
         banned_users = User.query.filter_by(is_banned=True).count()
         total_requests = LikeRequest.query.count()
