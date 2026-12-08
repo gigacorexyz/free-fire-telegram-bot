@@ -752,10 +752,12 @@ def api_admin_broadcast():
         if not message_text or len(message_text) > 3500:
             return jsonify({"error": "Message must contain 1–3500 characters."}), 400
         audience = User.query.filter_by(is_banned=False).count()
+        message_digest = hashlib.sha256(message_text.encode("utf-8")).hexdigest()
+        preview_token = hmac.new(SECRET_KEY.encode("utf-8"), f"{admin.id}:{audience}:{message_digest}".encode("utf-8"), hashlib.sha256).hexdigest()
         if action == "preview":
-            return jsonify({"preview": True, "audience": audience, "message": message_text})
-        if action != "send" or body.get("confirm") is not True:
-            return jsonify({"error": "A preview confirmation is required."}), 400
+            return jsonify({"preview": True, "audience": audience, "message": message_text, "preview_token": preview_token})
+        if action != "send" or body.get("confirm") is not True or not hmac.compare_digest(str(body.get("preview_token", "")), preview_token):
+            return jsonify({"error": "Create a fresh preview and confirm that exact message and audience."}), 400
         if BroadcastJob.query.filter(BroadcastJob.status.in_(["queued", "running"])).first():
             return jsonify({"error": "Another broadcast is already queued or running."}), 409
         job = BroadcastJob(admin_id=admin.id, message=message_text, status="queued", total=audience)
