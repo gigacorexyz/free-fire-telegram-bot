@@ -230,6 +230,7 @@
 
   let broadcastPreviewText = null;
   let broadcastAudience = 0;
+  let broadcastPreviewToken = null;
 
   async function loadStageFourAdmin() {
     const overview = await api("/api/admin/overview");
@@ -281,6 +282,7 @@
       const result = await api("/api/admin/broadcast", {method:"POST", body:JSON.stringify({action:"preview",message})});
       broadcastPreviewText = message;
       broadcastAudience = result.audience;
+      broadcastPreviewToken = result.preview_token;
       $("broadcast-preview-result").textContent = "Preview ready: this message will be sent to " + result.audience + " non-banned users. Sending cannot be undone.";
       $("broadcast-preview-result").classList.remove("hidden");
       $("broadcast-send").disabled = false;
@@ -296,7 +298,7 @@
     }
     if (!window.confirm("Send this message to " + broadcastAudience + " users? This cannot be undone.")) return;
     try {
-      const result = await api("/api/admin/broadcast", {method:"POST", body:JSON.stringify({action:"send",confirm:true,message})});
+      const result = await api("/api/admin/broadcast", {method:"POST", body:JSON.stringify({action:"send",confirm:true,message,preview_token:broadcastPreviewToken})});
       showAdminMessage("Broadcast queued as job #" + result.job_id + ". Delivery progress will appear below.");
       broadcastPreviewText = null;
       $("broadcast-send").disabled = true;
