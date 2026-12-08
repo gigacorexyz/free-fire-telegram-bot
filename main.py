@@ -9,7 +9,7 @@ from functools import wraps
 
 from flask import Flask, request, jsonify, render_template, redirect, url_for, session, flash
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import func, desc
+from sqlalchemy import func, desc, or_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 import telebot
@@ -605,7 +605,7 @@ def api_admin_users():
                 filters.append(User.id == int(query))
             filters.append(User.username.ilike(f"%{query.lstrip('@')}%"))
             filters.append(User.first_name.ilike(f"%{query}%"))
-            users_query = users_query.filter(db.or_(*filters))
+            users_query = users_query.filter(or_(*filters))
         users = users_query.order_by(desc(User.created_at)).limit(50).all()
         results = []
         for item in users:
