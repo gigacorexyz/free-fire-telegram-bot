@@ -17,3 +17,7 @@ body.is-loading main{height:100svh;min-height:100svh}
 .maintenance-banner strong{display:block;color:#f1b5ff;font:900 14px 'Barlow Condensed';letter-spacing:1px}
 .maintenance-banner span{display:block;margin-top:5px;color:#e2d0e9;font-size:10px;line-height:1.5}
 .nav-item:disabled{opacity:.35;pointer-events:none}
+
+/* Keep the splash as the only visible main content during startup. */
+body.is-loading main > :not(#loading-state):not(#auth-state){display:none!important}
+body.is-loading #loading-state{display:block!important}
