@@ -448,6 +448,23 @@ def miniapp_user():
     db.session.commit()
     return user
 
+@app.before_request
+def enforce_maintenance_mode():
+    # Keep authentication and admin controls reachable, but block every normal Mini App API
+    # while maintenance is active. Admins are deliberately exempt.
+    if not maintenance_enabled():
+        return None
+    if not request.path.startswith("/api/") or request.path == "/api/me" or request.path.startswith("/api/admin/"):
+        return None
+    user = miniapp_user()
+    if user and is_admin(user.id):
+        return None
+    return jsonify({
+        "error": "🛠 Maintenance mode is active. The service will be back shortly.",
+        "maintenance": True
+    }), 503
+
+
 def miniapp_user_payload(user):
     usage = Usage.query.filter_by(user_id=user.id, usage_date=utc_today()).first()
     used = usage.count if usage else 0
