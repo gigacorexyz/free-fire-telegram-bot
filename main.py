@@ -509,6 +509,43 @@ def api_like():
             "message": result["note"],
         }), 200
 
+@app.route("/api/leaderboard", methods=["GET"])
+def api_leaderboard():
+    with app.app_context():
+        viewer = miniapp_user()
+        if not viewer:
+            return jsonify({"error": "Telegram authentication failed."}), 401
+        if viewer.is_banned:
+            return jsonify({"error": "Your account is disabled."}), 403
+        if not check_membership(viewer.id):
+            return jsonify({"error": "Join the required Telegram channel(s) first."}), 403
+
+        rows = (
+            db.session.query(
+                User.id,
+                User.username,
+                User.first_name,
+                func.count(LikeRequest.id).label("request_count"),
+            )
+            .join(LikeRequest, LikeRequest.user_id == User.id)
+            .filter(User.is_banned.is_(False))
+            .group_by(User.id, User.username, User.first_name)
+            .order_by(desc("request_count"), User.id.asc())
+            .limit(25)
+            .all()
+        )
+        items = []
+        for rank, row in enumerate(rows, start=1):
+            display_name = row.first_name or (f"@{row.username}" if row.username else "Player")
+            items.append({
+                "rank": rank,
+                "name": display_name[:32],
+                "requests": int(row.request_count),
+                "is_you": row.id == viewer.id,
+            })
+        return jsonify({"items": items, "metric": "total_demo_requests", "demo_only": True})
+
+
 @app.route("/")
 def home():
     return jsonify({"service": "Free Fire Telegram Demo Bot", "mode": "MOCK", "status": "ok"})
