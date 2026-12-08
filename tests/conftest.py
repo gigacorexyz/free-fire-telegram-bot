@@ -25,6 +25,15 @@ def app(tmp_path_factory):
         WEBHOOK_SECRET=SECRET,
         TELEGRAM_TOKEN_ROTATED="1",
         REQUIRED_CHANNELS="",
+        LIKES_PROVIDER_MODE="live",
+        LIKES_API_PROVIDER="",
+        LIKES_API_URL="",
+        LIKES_API_HEALTH_URL="",
+        LIKES_API_TOKEN="",
+        LIKES_API_REGIONS="",
+        LIKES_API_AUTH_HEADER="Authorization",
+        LIKES_API_AUTH_PREFIX="Bearer",
+        VEYRA_LIKES_CLIENTS="{}",
         DATABASE_URL=os.environ.get("TEST_DATABASE_URL", "sqlite:///" + (directory / "app.db").as_posix()),
     )
     import main

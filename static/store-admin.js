@@ -350,15 +350,31 @@
 
   async function settingsView(target) {
     const [settings, likes] = await Promise.all([api(base + "settings"), api("/api/admin/likes-settings")]);
-    target.append(title("Free likes"),
+    const provider = likes.provider;
+    const providerLabels = {
+      disabled: "Disabled", not_configured: "Authorized supplier not configured", not_checked: "Awaiting first check",
+      development: "Development only", responding: "Responding", timeout: "Timed out", unreachable: "Unreachable",
+      auth_error: "Supplier rejected credentials", rate_limited: "Provider rate limit", invalid_response: "Invalid reply",
+      http_error: "Supplier HTTP error", stale: "Last observation is over 30 minutes old",
+    };
+    const probeNotice = el("p", "field-error");
+    const probe = provider.health_check_supported ? btn("Check supplier health", (button) => run(button, async () => {
+      await post("/api/admin/likes-provider/check");
+      await render();
+    }, probeNotice)) : null;
+    target.append(title("Free likes", probe),
       details([["Active users (UTC today)", likes.stats.active_users], ["Requests today", likes.stats.requests],
         ["Successful", likes.stats.successful], ["Failed or unverified", likes.stats.failed],
-        ["Remaining quota", likes.stats.remaining], ["Provider", likes.stats.provider_configured ? "Configured" : "Unavailable"],
+        ["Remaining quota", likes.stats.remaining], ["Provider", providerLabels[provider.state] || provider.state],
+        ["Last observation", provider.last_checked_at ? when(provider.last_checked_at) : null],
+        ["Configured regions", provider.regions.length ? provider.regions.join(", ") : null],
         ["Requests by region", Object.entries(likes.stats.regions).map(([region, n]) => region + " " + n).join(", ") || "None"]]),
-      formFor([["daily_limit", "Default daily limit", "number", true], ["channels", "Required public @channels", "textarea"]],
-        { daily_limit: likes.stats.daily_limit, channels: likes.channels.join("\n") }, async (value) => {
+      probeNotice, formFor([
+        ["daily_limit", "Default daily limit", "number", true], ["channels", "Required public @channels", "textarea"],
+        ["paused", "Pause new free likes requests", "checkbox"],
+      ], { daily_limit: likes.stats.daily_limit, channels: likes.channels.join("\n"), paused: provider.paused }, async (value) => {
           await post("/api/admin/likes-settings", {
-            daily_limit: value.daily_limit, channels: value.channels.split(/[\s,]+/).filter(Boolean),
+            daily_limit: value.daily_limit, channels: value.channels.split(/[\s,]+/).filter(Boolean), paused: value.paused,
           });
           await render();
         }), title("Reward settings"), formFor(fieldSchemas.settings, settings, async (payload) => {

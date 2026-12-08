@@ -19,7 +19,11 @@ from commerce import accept_payment, audit, pre_checkout, save_setting, store
 from ads import postback
 import store_admin  # Registers admin routes on the store blueprint.
 from identity import register_user, validate_init_data
-from likes import AuthorizedLikesAPI, global_limit, like_history, like_stats, request_like, used_today
+from likes import (
+    global_limit, like_history, like_stats, likes_paused, load_likes_provider, provider_health,
+    record_provider_health, request_like, used_today,
+)
+from likes_api import register_likes_api
 from store_models import install_catalog
 from legacy_models import BroadcastJob, LikeRequest, Referral, RewardClaim, RewardWallet, SystemSetting, Usage, User
 from sqlalchemy import desc, event, func, inspect, or_, select
@@ -47,7 +51,7 @@ if BOT_MODE == "polling" and APP_URL:
     raise RuntimeError("Use polling with a separate development bot and without APP_URL.")
 if TELEGRAM_ENABLED and BOT_MODE == "webhook" and (not APP_URL.startswith("https://") or not WEBHOOK_SECRET):
     raise RuntimeError("Webhook mode requires an HTTPS APP_URL and WEBHOOK_SECRET.")
-LIKES_PROVIDER = AuthorizedLikesAPI()
+LIKES_PROVIDER = load_likes_provider()
 WEBHOOK_PATH = "/telegram/webhook"
 WEBHOOK_URL = f"{APP_URL}{WEBHOOK_PATH}" if APP_URL else ""
 ADMIN_IDS = {
@@ -85,6 +89,7 @@ app.config.update(
     MAX_CONTENT_LENGTH=2 * 1024 * 1024 + 16 * 1024,
     MAX_FORM_PARTS=12,
     TELEGRAM_ENABLED=TELEGRAM_ENABLED,
+    LIKES_DAILY_LIMIT=DAILY_LIMIT,
 )
 db.init_app(app)
 bot = telebot.TeleBot(BOT_TOKEN, threaded=True)
@@ -430,7 +435,7 @@ def miniapp_user():
 def enforce_maintenance_mode():
     if request.method in {"GET", "HEAD", "OPTIONS"} or not request.path.startswith("/api/"):
         return None
-    if request.path.startswith("/api/admin/"):
+    if request.path.startswith("/api/admin/") or request.blueprint == "likes_api":
         return None
     if not maintenance_enabled():
         return None
@@ -542,24 +547,6 @@ def api_history():
     if user.is_banned or not check_membership(user.id):
         return jsonify(error="Account or channel membership verification required."), 403
     return jsonify(items=like_history(user.id))
-
-
-@app.post("/api/like")
-@as_api
-def api_like():
-    from commerce import body, request_id
-
-    user = miniapp_user()
-    if not user:
-        raise RuleError("Reopen the Mini App from the bot to sign in.", 401)
-    if user.is_banned or not check_membership(user.id):
-        raise RuleError("Account or channel membership verification required.", 403)
-    user_id = user.id
-    if not allowed("free-likes", user_id, 10, 60):
-        raise RuleError("Too many requests. Try again in a minute.", 429)
-    data = body()
-    key = f"web:{user_id}:{request_id(data)}"
-    return jsonify(request_like(user_id, data.get("region"), data.get("uid"), key, DAILY_LIMIT, LIKES_PROVIDER))
 
 
 @app.get("/api/referrals")
@@ -1113,7 +1100,7 @@ def dashboard_limit(user_id):
 @app.route("/api/admin/likes-settings", methods=["GET", "POST"])
 @as_api
 def api_likes_settings():
-    from commerce import body, number
+    from commerce import body, flag, number
 
     admin, error = require_miniapp_admin()
     if error:
@@ -1132,9 +1119,33 @@ def api_likes_settings():
         normalized = list(dict.fromkeys(channel.lower() for channel in channels))
         save_setting("required_channels", json.dumps(normalized))
         save_setting("free_likes_daily_limit", limit)
-        audit(admin.id, "likes_settings", "free_likes", channels=normalized, daily_limit=limit)
+        paused = likes_paused()
+        if "paused" in data:
+            paused = flag(data, "paused")
+            save_setting("free_likes_paused", paused)
+        audit(admin.id, "likes_settings", "free_likes", channels=normalized, daily_limit=limit, paused=paused)
         db.session.commit()
-    return jsonify(channels=configured_channels(), stats=like_stats(DAILY_LIMIT, LIKES_PROVIDER))
+    return jsonify(
+        channels=configured_channels(), stats=like_stats(DAILY_LIMIT, LIKES_PROVIDER),
+        provider=provider_health(LIKES_PROVIDER),
+    )
+
+
+@app.post("/api/admin/likes-provider/check")
+@as_api
+def api_likes_provider_check():
+    admin, error = require_miniapp_admin()
+    if error:
+        return error
+    if not LIKES_PROVIDER.health_check_supported:
+        raise RuleError("No documented supplier health endpoint is configured.", 409, code="probe_unavailable")
+    if not allowed("likes-probe", "provider", 1, 60):
+        raise RuleError("Wait a minute before checking again.", 429, code="rate_limit", retry_after=60)
+    state = LIKES_PROVIDER.check_health()
+    record_provider_health(LIKES_PROVIDER, state, "probe")
+    audit(admin.id, "likes_provider_check", "free_likes", state=state)
+    db.session.commit()
+    return jsonify(provider=provider_health(LIKES_PROVIDER))
 
 
 app.extensions["store_auth"] = {
@@ -1144,6 +1155,7 @@ app.extensions["store_auth"] = {
 }
 app.extensions["telegram_bot"] = bot
 app.register_blueprint(store)
+register_likes_api(app)
 
 
 def initialize():
@@ -1211,4 +1223,5 @@ if __name__ == "__main__":
     if BOT_MODE == "polling":
         run_polling()
     else:
-        app.run(host="0.0.0.0", port=int(os.getenv("PORT", "10000")))
+        host = "127.0.0.1" if LIKES_PROVIDER.mode == "development" else "0.0.0.0"
+        app.run(host=host, port=int(os.getenv("PORT", "10000")))

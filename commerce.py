@@ -4,16 +4,16 @@ import io
 import os
 import re
 from datetime import datetime, timedelta
-from uuid import UUID, uuid4
+from uuid import uuid4
 from urllib.parse import urlsplit
 
 from flask import Blueprint, current_app, g, jsonify, request, send_file
 from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy import func, or_, select
 
-from dbtools import RuleError, allowed, as_api, db, insert, lock, now, utc
+from dbtools import RuleError, allowed, as_api, db, insert, lock, now, parse_request_id, utc
 from legacy_models import Referral, SystemSetting, User
-from likes import REGIONS, valid_player
+from likes import REGIONS, likes_paused, valid_player
 from store_models import (
     AuditLog, Banner, CATEGORIES, Media, Payment, PaymentEvent, PointEntry, PointWallet,
     Product, StoreOrder, Task, TaskClaim,
@@ -120,14 +120,7 @@ def date_string(value):
 
 
 def request_id(data):
-    try:
-        value = text_field(data, "request_id", 36, required=True)
-        parsed = UUID(value)
-        if parsed.version != 4 or str(parsed) != value.lower():
-            raise ValueError
-        return str(parsed)
-    except ValueError:
-        raise RuleError("Invalid request identifier.") from None
+    return parse_request_id(text_field(data, "request_id", 36, required=True))
 
 
 def public_media(media_id):
@@ -272,12 +265,15 @@ def catalog():
         select(Product).where(Product.archived.is_(False)).order_by(Product.position, Product.id)
     )
     banners = db.session.scalars(select(Banner).where(*active_window(Banner)).order_by(Banner.position, Banner.id))
+    likes = auth()["likes"]
+    paused = likes_paused()
     return jsonify(
         categories=CATEGORIES, regions=REGIONS, products=[product_json(item) for item in products],
         banners=[banner_json(item) for item in banners],
         free_likes={
-            "regions": sorted(auth()["likes"].regions),
-            "available": auth()["likes"].configured and current_app.config["TELEGRAM_ENABLED"],
+            "regions": sorted(likes.regions) if likes.configured else [],
+            "available": likes.configured and not paused,
+            "paused": paused, "test_only": likes.mode == "development",
         },
         maintenance=auth()["maintenance"](),
     )

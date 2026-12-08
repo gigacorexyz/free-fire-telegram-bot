@@ -12,13 +12,9 @@ Fire Arena is a Flask storefront and Telegram bot for Free Fire profile likes, d
 
 Startup creates the additional tables in a PostgreSQL transaction and seeds the three disabled Likes packages once. Startup keeps the existing user, usage, referral, request, wallet, reward-claim, broadcast and settings tables. The old community coins and XP remain separate from the redeemable point ledger.
 
-## Free likes provider
+## Veyra Free Fire Likes API
 
-The [reference bot](https://github.com/itz-paglu/Free-Fire-Like-Bot/blob/db13a50163a3b9b455f1e4a23e609a433a0c0a7e/main.py) has a placeholder URL in its visible GET call and a packed Python block. Its public sources provide no verifiable supplier contract, prices, subscriptions, credentials or supported-region list. Fire Arena has a disabled-by-default adapter for a supplier with the matching public JSON contract. The configured receiver must explicitly authorize this use.
-
-Use LIKES_API_PROVIDER for the trading name, LIKES_API_URL for the supplier's HTTPS endpoint, LIKES_API_REGIONS for its approved subset of BD, IND, BR, ID, US, SG, TH, ME, PK and EU, and LIKES_API_TOKEN for its credential. The adapter supports an explicitly configured header and prefix in LIKES_API_AUTH_HEADER and LIKES_API_AUTH_PREFIX. It sends uid and server_name, and reads status, UID, Region, PlayerNickname, LikesbeforeCommand, LikesafterCommand and LikesGivenByAPI where supplied. Confirm the supplier contract and verify it in an isolated environment before configuring Render. If the supplier uses a different response, authentication or method, implement its documented adapter before activation.
-
-The shared reservation prevents simultaneous requests from exceeding the daily quota. Explicit provider rejections return the slot and remain in history. Timeouts and ambiguous responses remain unverified because the supplier may have received the request. They are never automatically resubmitted.
+See the [Phase 1 API guide](docs/likes-api.md) for authenticated requests, idempotency, provider capabilities, local testing and production activation. Telegram, the Mini App and approved REST clients share PostgreSQL usage limits and request history.
 
 ## Sales and fulfillment
 

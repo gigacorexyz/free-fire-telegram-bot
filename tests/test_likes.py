@@ -1,5 +1,7 @@
 
+import json
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
@@ -131,6 +133,7 @@ def test_channel_gate_and_admin_remain(client, telegram, monkeypatch):
     (200, {"status": 1, "LikesGivenByAPI": 0}, "failed"),
     (200, {"status": 0}, "failed"),
     (200, {"status": 1, "UID": "987654321"}, "unverified"),
+    (200, {"status": 1, "error": "Unconfirmed"}, "unverified"),
     (200, ["unexpected"], "unverified"),
     (422, {}, "invalid_uid"),
     (429, {}, "provider_limit"),
@@ -141,8 +144,24 @@ def test_provider_response_mapping(monkeypatch, status, data, verdict):
 
     adapter = AuthorizedLikesAPI()
     adapter.url, adapter.token = "https://provider.invalid/likes", "unit-test-only"
-    monkeypatch.setattr(requests, "get", lambda *a, **kw: SimpleNamespace(status_code=status, json=lambda: data))
+    response = SimpleNamespace(
+        status_code=status,
+        iter_content=lambda **kwargs: [json.dumps(data).encode()],
+    )
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: nullcontext(response))
     assert adapter.submit("BD", "123456789").status == verdict
+
+
+def test_oversized_provider_response_cannot_confirm_likes(monkeypatch):
+    from likes import AuthorizedLikesAPI
+
+    response = SimpleNamespace(
+        status_code=200,
+        iter_content=lambda **kwargs: [b'{"status":1,"ignored":"' + b"x" * 65_536 + b'"}'],
+    )
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: nullcontext(response))
+    result = AuthorizedLikesAPI().submit("BD", "123456789")
+    assert result.status == "unverified" and result.provider_state == "invalid_response"
 
 
 def test_timeout_has_no_confirmation(monkeypatch):

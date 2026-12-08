@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from functools import wraps
 from time import time
+from uuid import UUID
 
 from flask import jsonify
 from flask_sqlalchemy import SQLAlchemy
@@ -65,6 +66,18 @@ class RuleError(Exception):
         self.details = details
 
 
+def parse_request_id(value):
+    if not isinstance(value, str) or len(value) != 36:
+        raise RuleError("Provide a UUIDv4 request identifier.", code="invalid_idempotency_key")
+    try:
+        parsed = UUID(value)
+        if parsed.version == 4 and str(parsed) == value.lower():
+            return str(parsed)
+    except ValueError:
+        pass
+    raise RuleError("Provide a UUIDv4 request identifier.", code="invalid_idempotency_key")
+
+
 def as_api(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
@@ -72,5 +85,8 @@ def as_api(view):
             return view(*args, **kwargs)
         except RuleError as err:
             db.session.rollback()
-            return jsonify(error=str(err), **err.details), err.status
+            response = jsonify(error=str(err), **err.details)
+            if err.status == 429 and "retry_after" in err.details:
+                response.headers["Retry-After"] = str(err.details["retry_after"])
+            return response, err.status
     return wrapped

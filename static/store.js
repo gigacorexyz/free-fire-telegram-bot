@@ -10,7 +10,7 @@
     not_started: "Awaiting payment", processing: "Processing", delivered: "Delivered",
     failed: "Failed", cancelled: "Cancelled", expired: "Expired", approved: "Approved",
     rejected: "Rejected", successful: "Successful", invalid_uid: "Invalid UID", unverified: "Unverified",
-    provider_limit: "Provider limit", MOCK: "Archived demo",
+    provider_limit: "Provider limit", development_mock: "Development test", MOCK: "Archived demo",
   };
 
   function el(tag, className, ...children) {
@@ -210,7 +210,11 @@
       option.value = region;
       return option;
     }));
-    $("free-availability").textContent = free_likes.available ? "Available for listed regions" : "Unavailable";
+    let availability = "Supplier unavailable";
+    if (free_likes.paused) availability = "Paused by an administrator";
+    else if (free_likes.test_only) availability = "Development only · No real likes";
+    else if (free_likes.available) availability = "Available for listed regions";
+    $("free-availability").textContent = availability;
     $("free-submit").disabled = !free_likes.available || !state.user || !state.user.remaining_today || state.user.maintenance;
     storeProducts();
   }
@@ -256,7 +260,7 @@
       $("likes-history").replaceChildren(signInPrompt());
       return;
     }
-    const data = await api("/api/history");
+    const data = await api("/api/like/requests");
     likesRows(data.items);
   }
 
