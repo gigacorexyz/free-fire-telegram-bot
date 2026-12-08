@@ -41,7 +41,7 @@
     $("profile-id").textContent = user.id;
     $("remaining").textContent = user.remaining_today;
     $("used").textContent = user.used_today;
-    $("total").textContent = user.used_today;
+    $("total").textContent = user.total_requests;
     $("quota-caption").textContent = user.remaining_today + " of " + user.daily_limit + " remaining";
     const pct = user.daily_limit > 0 ? (user.used_today / user.daily_limit) * 100 : 100;
     $("quota-bar").style.width = Math.min(100, pct) + "%";
@@ -108,6 +108,8 @@
       });
       $("remaining").textContent = result.remaining_today;
       $("used").textContent = state.user ? state.user.daily_limit - result.remaining_today : "—";
+      $("total").textContent = state.user ? state.user.total_requests + 1 : "—";
+      if (state.user) state.user.total_requests += 1;
       $("quota-caption").textContent = result.remaining_today + " requests remaining";
       $("quota-bar").style.width = (state.user && state.user.daily_limit ? ((state.user.daily_limit - result.remaining_today) / state.user.daily_limit) * 100 : 100) + "%";
       const card = $("result-card");
