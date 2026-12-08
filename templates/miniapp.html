@@ -60,6 +60,27 @@
         <div class="error-message hidden" id="error-message" role="alert"></div>
       </section>
 
+      <section class="panel hidden" id="rewards-view">
+        <div class="panel-heading"><div><div class="eyebrow">PLAYER PROGRESSION / 05</div><h2>REWARDS & MISSIONS</h2></div><span class="panel-number">05</span></div>
+        <div class="profile-note">Virtual demo points only. Coins and XP have no cash value and provide no Free Fire benefits.</div>
+        <div class="admin-stats rewards-wallet" id="rewards-wallet">
+          <div class="admin-stat"><b id="reward-coins">—</b><small>VIRTUAL COINS</small></div>
+          <div class="admin-stat"><b id="reward-xp">—</b><small>EXPERIENCE XP</small></div>
+          <div class="admin-stat"><b id="reward-level">—</b><small>PLAYER LEVEL</small></div>
+          <div class="admin-stat"><b id="reward-streak">—</b><small>DAY STREAK</small></div>
+        </div>
+        <div class="admin-tool-card">
+          <div class="eyebrow">DAILY LOGIN BONUS</div><h3>CHECK-IN REWARD</h3>
+          <p class="panel-description" id="checkin-description">Claim your daily virtual coins and XP.</p>
+          <button id="checkin-button" type="button">CLAIM DAILY CHECK-IN</button>
+        </div>
+        <div class="eyebrow rewards-section-label">DAILY MISSIONS</div>
+        <div id="mission-list" class="rewards-list"><div class="empty-state">Loading missions…</div></div>
+        <div class="eyebrow rewards-section-label">ACHIEVEMENTS</div>
+        <div id="achievement-list" class="rewards-list"><div class="empty-state">Loading achievements…</div></div>
+        <div id="rewards-message" class="admin-message hidden" role="status"></div>
+      </section>
+
       <section class="panel hidden" id="history-view">
         <div class="panel-heading"><div><div class="eyebrow">PLAYER SERVICES / 02</div><h2>REQUEST LOG</h2></div><span class="panel-number">02</span></div>
         <div id="history-list" class="history-list"><div class="empty-state">Loading your activity…</div></div>
@@ -126,6 +147,7 @@
 
     <nav class="bottom-nav" aria-label="Main navigation">
       <button class="nav-item active" data-view="home"><span>⌂</span><small>HOME</small></button>
+      <button class="nav-item" data-view="rewards"><span>★</span><small>REWARDS</small></button>
       <button class="nav-item" data-view="history"><span>▤</span><small>HISTORY</small></button>
       <button class="nav-item" data-view="leaderboard"><span>♛</span><small>RANK</small></button>
       <button class="nav-item" data-view="profile"><span>◉</span><small>PROFILE</small></button>
