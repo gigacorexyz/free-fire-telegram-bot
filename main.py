@@ -90,6 +90,30 @@ class LikeRequest(db.Model):
     created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
+class SystemSetting(db.Model):
+    key = db.Column(db.String(64), primary_key=True)
+    value = db.Column(db.String(512), nullable=False, default="")
+
+
+class Referral(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    referred_user_id = db.Column(db.BigInteger, db.ForeignKey("user.id"), unique=True, nullable=False)
+    referrer_user_id = db.Column(db.BigInteger, db.ForeignKey("user.id"), nullable=False, index=True)
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class BroadcastJob(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    admin_id = db.Column(db.BigInteger, nullable=False)
+    message = db.Column(db.Text, nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="queued")
+    total = db.Column(db.Integer, nullable=False, default=0)
+    sent = db.Column(db.Integer, nullable=False, default=0)
+    failed = db.Column(db.Integer, nullable=False, default=0)
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    finished_at = db.Column(db.DateTime(timezone=True))
+
+
 def utc_today():
     return datetime.now(timezone.utc).date()
 
