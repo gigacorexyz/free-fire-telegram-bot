@@ -200,8 +200,8 @@ def start_cmd(message):
             )
             return
         welcome = (
-            f"Welcome, {message.from_user.first_name or 'player'}! 👋\\n"
-            "Open the Mini App to submit a player UID, view your daily quota and request history.\\n\\n"
+            f"Welcome, {message.from_user.first_name or 'player'}! 👋\n"
+            "Open the Mini App to submit a player UID, view your daily quota and request history.\n\n"
             "⚠️ MOCK MODE: requests are simulated; no real likes are delivered."
         )
         if APP_URL.startswith("https://"):
@@ -212,7 +212,7 @@ def start_cmd(message):
             ))
             bot.send_message(message.chat.id, welcome, reply_markup=markup)
         else:
-            bot.send_message(message.chat.id, welcome + "\\nSet APP_URL to an HTTPS Render URL to enable the Mini App.")
+            bot.send_message(message.chat.id, welcome + "\nSet APP_URL to an HTTPS Render URL to enable the Mini App.")
 
 
 @bot.callback_query_handler(func=lambda call: call.data == "check_join")
@@ -368,7 +368,7 @@ def validate_telegram_init_data(init_data):
         received_hash = data.pop("hash", "")
         if not received_hash or len(received_hash) != 64:
             return None
-        check_string = "\\n".join(f"{key}={value}" for key, value in sorted(data.items()))
+        check_string = "\n".join(f"{key}={value}" for key, value in sorted(data.items()))
         secret_key = hmac.new(b"WebAppData", BOT_TOKEN.encode("utf-8"), hashlib.sha256).digest()
         calculated = hmac.new(secret_key, check_string.encode("utf-8"), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(calculated, received_hash):
@@ -411,6 +411,7 @@ def miniapp_user_payload(user):
         "is_admin": is_admin(user.id),
         "daily_limit": limit,
         "used_today": used,
+        "total_requests": LikeRequest.query.filter_by(user_id=user.id).count(),
         "remaining_today": max(0, limit - used),
         "membership_required": bool(REQUIRED_CHANNELS),
     }
@@ -450,6 +451,8 @@ def api_history():
             return jsonify({"error": "Telegram authentication failed."}), 401
         if user.is_banned:
             return jsonify({"error": "Your account is disabled."}), 403
+        if not check_membership(user.id):
+            return jsonify({"error": "Join the required Telegram channel(s) first."}), 403
         items = LikeRequest.query.filter_by(user_id=user.id).order_by(desc(LikeRequest.created_at)).limit(30).all()
         return jsonify({"items": [{
             "region": item.region,
@@ -623,6 +626,13 @@ def dashboard_limit(user_id):
 def initialize():
     with app.app_context():
         db.create_all()
+    if APP_URL.startswith("https://"):
+        try:
+            bot.set_chat_menu_button(menu_button=types.MenuButtonWebApp(
+                text="Open App", web_app=types.WebAppInfo(url=f"{APP_URL}/app")
+            ))
+        except Exception:
+            log.exception("Could not configure Telegram Mini App menu button")
     if WEBHOOK_URL:
         try:
             bot.remove_webhook()
